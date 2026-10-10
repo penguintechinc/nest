@@ -1,0 +1,16 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "nest-svc-streaming.fullname" . }}
+  labels:
+    {{- include "nest-svc-streaming.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "nest-svc-streaming.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: {{ .Values.serviceMonitor.path }}
+      interval: {{ .Values.serviceMonitor.interval }}
+{{- end }}
