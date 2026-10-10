@@ -16,6 +16,7 @@ def test_bundled_copy_matches_ssot():
 def test_category_for_type():
     assert category_for_type("postgres") == "database"
     assert category_for_type("clickhouse") == "analytics"
+    assert category_for_type("valkey-stream") == "streaming"
     assert category_for_type("made-up") is None
 
 
