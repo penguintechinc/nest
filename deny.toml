@@ -4,6 +4,14 @@
 [graph]
 all-features = false
 no-default-features = false
+# Scope the resolved graph to our actual deployment targets (Docker builder/
+# runtime images are linux-gnu amd64+arm64 — see `devops-containers.md`).
+# Without this, `Cargo.lock` carries platform-gated deps for every triple
+# cargo *could* build for (notably `windows-sys` and a wasm32-only
+# `webpki-root-certs` pulled in by `rustls-platform-verifier`, a `kube`
+# transitive dep, whose CDLA-Permissive-2.0 license would otherwise fail the
+# licenses check even though it's never compiled into our binaries).
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [advisories]
 ignore = []
@@ -19,6 +27,11 @@ allow = [
     # OSI-approved; pulled in transitively via `tracing` -> `syn`/`proc-macro2`
     # -> `unicode-ident` once nest-gating depends on `tracing` (Task 2).
     "Unicode-3.0",
+    # OSI-approved + FSF Free/Libre, same permissiveness tier as MIT/BSD
+    # above. Unavoidable transitive dep of `kube`'s `runtime` feature
+    # (kube-runtime -> hashbrown -> foldhash) added in Task 3 — flagging
+    # here per policy rather than widening silently.
+    "Zlib",
 ]
 confidence-threshold = 0.8
 
