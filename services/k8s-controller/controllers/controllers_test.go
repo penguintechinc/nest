@@ -2576,6 +2576,40 @@ func TestReconcileRustOwnedTypeSkip(t *testing.T) {
 		if got.Status.Phase == nestv1.PhaseFailed {
 			t.Fatalf("phase = Failed, want provisioning to have been skipped entirely for a rust-owned type")
 		}
+		if got.Finalizers != nil {
+			t.Fatalf("finalizers = %v, want none added for a rust-owned type", got.Finalizers)
+		}
+
+		// Zero child objects of any kind must have been created — the Go
+		// controller must not dispatch to any provisioner for this type.
+		var secrets corev1.SecretList
+		if lerr := fakeClient.List(context.Background(), &secrets, client.InNamespace("default")); lerr != nil {
+			t.Fatalf("list secrets: %v", lerr)
+		}
+		if len(secrets.Items) != 0 {
+			t.Fatalf("secrets created = %d, want 0 for a skipped rust-owned type", len(secrets.Items))
+		}
+		var configMaps corev1.ConfigMapList
+		if lerr := fakeClient.List(context.Background(), &configMaps, client.InNamespace("default")); lerr != nil {
+			t.Fatalf("list configmaps: %v", lerr)
+		}
+		if len(configMaps.Items) != 0 {
+			t.Fatalf("configmaps created = %d, want 0 for a skipped rust-owned type", len(configMaps.Items))
+		}
+		var services corev1.ServiceList
+		if lerr := fakeClient.List(context.Background(), &services, client.InNamespace("default")); lerr != nil {
+			t.Fatalf("list services: %v", lerr)
+		}
+		if len(services.Items) != 0 {
+			t.Fatalf("services created = %d, want 0 for a skipped rust-owned type", len(services.Items))
+		}
+		var statefulSets appsv1.StatefulSetList
+		if lerr := fakeClient.List(context.Background(), &statefulSets, client.InNamespace("default")); lerr != nil {
+			t.Fatalf("list statefulsets: %v", lerr)
+		}
+		if len(statefulSets.Items) != 0 {
+			t.Fatalf("statefulsets created = %d, want 0 for a skipped rust-owned type", len(statefulSets.Items))
+		}
 	})
 
 	t.Run("env unset - unchanged behavior", func(t *testing.T) {
@@ -2603,4 +2637,91 @@ func TestReconcileRustOwnedTypeSkip(t *testing.T) {
 			t.Fatalf("phase = %q, want Failed (unchanged pre-existing behavior for an unrecognized type)", got.Status.Phase)
 		}
 	})
+}
+
+// TestReconcileRustOwnedTypeDeleteSkip is a regression test for a finalizer
+// leak found in review: an earlier version of the rust-owned skip sat
+// immediately before reconcileCreate/reconcileDelete's dispatch switches,
+// after Reconcile had already unconditionally added the Go finalizer to
+// every DataResource. That meant a deleted valkey-stream resource kept the
+// Go finalizer forever (reconcileDelete's skip returned before reaching the
+// finalizer-removal code), hanging the object in Terminating with no
+// controller left to clear it.
+//
+// The fix moves the skip to the very top of Reconcile, before the
+// finalizer-add block and before the create/delete branch, so a rust-owned
+// type is never touched at all: no finalizer added on create, nothing to
+// strip on delete. This test models the realistic post-fix state (no
+// finalizer was ever added, since create also skips before the add) with a
+// DeletionTimestamp already set, and asserts Reconcile both succeeds and
+// leaves the Go finalizer absent, so Kubernetes (not a stuck finalizer) is
+// free to garbage-collect the object immediately.
+func TestReconcileRustOwnedTypeDeleteSkip(t *testing.T) {
+	t.Setenv("NEST_RUST_OWNED_TYPES", "valkey-stream")
+
+	scheme := newTestScheme(t)
+	now := metav1.Now()
+	// A real apiserver (and the fake client, which enforces the same rule)
+	// refuses to persist a DeletionTimestamp on an object with zero
+	// finalizers — it would just delete it outright. So the fixture carries
+	// one placeholder, non-Go finalizer (standing in for whatever the owning
+	// Rust service might use) purely to get the object into a realistic
+	// "pending deletion" state. The Go finalizer string itself is
+	// deliberately absent, matching the fixed behavior where Go's
+	// top-of-Reconcile skip means it was never added on create either.
+	const rustPlaceholderFinalizer = "svc-streaming.penguintech.io/placeholder"
+	dr := &nestv1.DataResource{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "rust-owned-delete",
+			Namespace:         "default",
+			Finalizers:        []string{rustPlaceholderFinalizer},
+			DeletionTimestamp: &now,
+		},
+		Spec: nestv1.DataResourceSpec{
+			Type:   "valkey-stream",
+			Tenant: "tenant-1",
+			Class:  "standard",
+		},
+		Status: nestv1.DataResourceStatus{Phase: nestv1.PhaseReady},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(dr).
+		WithStatusSubresource(&nestv1.DataResource{}).
+		Build()
+	r := &DataResourceReconciler{Client: fakeClient, Scheme: scheme}
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "rust-owned-delete", Namespace: "default"},
+	})
+	if err != nil {
+		t.Fatalf("Reconcile() error = %v, want nil for a rust-owned type delete", err)
+	}
+
+	var got nestv1.DataResource
+	if gerr := fakeClient.Get(context.Background(), types.NamespacedName{Name: "rust-owned-delete", Namespace: "default"}, &got); gerr != nil {
+		t.Fatalf("get: %v", gerr)
+	}
+
+	// The regression under test: the Go finalizer must never be added to a
+	// rust-owned type, on create or on delete. Against the pre-fix
+	// placement (skip inside reconcileDelete, after Reconcile's
+	// unconditional finalizer-add already ran), this exact assertion fails
+	// — Reconcile would have appended the Go finalizer before dispatching,
+	// and the old reconcileDelete skip returned before anything stripped it
+	// back off, leaking it forever.
+	if containsString(got.Finalizers, "nest.penguintech.io/dataresource") {
+		t.Fatalf("finalizers = %v, want the Go finalizer never added/leaked for a rust-owned type on delete", got.Finalizers)
+	}
+
+	// Go must not touch the object at all for a rust-owned type on delete —
+	// not just "no Go finalizer", but no mutation whatsoever. The
+	// placeholder finalizer (standing in for the Rust side's own ownership
+	// marker) must survive untouched, proving Go took the skip branch
+	// before any Update call rather than coincidentally ending up without
+	// its finalizer.
+	if len(got.Finalizers) != 1 || got.Finalizers[0] != rustPlaceholderFinalizer {
+		t.Fatalf("finalizers = %v, want unchanged [%q] — Go must not mutate a rust-owned resource on delete", got.Finalizers, rustPlaceholderFinalizer)
+	}
 }
