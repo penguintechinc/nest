@@ -3,6 +3,8 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -64,6 +66,25 @@ func (r *DataResourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 
 	return r.reconcileCreate(ctx, &dr)
+}
+
+// rustOwnedTypes returns the set of DataResource spec.type values whose
+// lifecycle has been strangled away from this Go controller to the Rust
+// svc-streaming service (or a future equivalent), configured via the
+// comma-separated NEST_RUST_OWNED_TYPES env var. reconcileCreate and
+// reconcileDelete both skip these types entirely: the owning Rust service
+// is solely responsible for provisioning, status, and finalizer handling.
+// Parsed fresh on every call — env vars don't change within a running
+// container so the cost is negligible, and a memoized result would make
+// behavior depend on call order across the test package.
+func rustOwnedTypes() map[string]bool {
+	owned := map[string]bool{}
+	for _, t := range strings.Split(os.Getenv("NEST_RUST_OWNED_TYPES"), ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			owned[t] = true
+		}
+	}
+	return owned
 }
 
 func (r *DataResourceReconciler) reconcileCreate(ctx context.Context, dr *nestv1.DataResource) (ctrl.Result, error) {
@@ -137,6 +158,14 @@ func (r *DataResourceReconciler) reconcileCreate(ctx context.Context, dr *nestv1
 		}
 	}
 
+	// Strangler-fig: types owned by the Rust svc-streaming service (or a
+	// future equivalent) are left entirely alone here — no provisioner
+	// dispatch, no phase/status mutation beyond what already happened above.
+	if rustOwnedTypes()[dr.Spec.Type] {
+		logger.Info("skipping rust-owned type", "name", dr.Name, "type", dr.Spec.Type)
+		return ctrl.Result{}, nil
+	}
+
 	// Dispatch to engine-specific provisioner
 	var err error
 	switch dr.Spec.Type {
@@ -203,6 +232,13 @@ func (r *DataResourceReconciler) reconcileDelete(ctx context.Context, dr *nestv1
 		// Only remove finalizer after successful cleanup
 		dr.Finalizers = removeString(dr.Finalizers, "nest.penguintech.io/dataresource")
 		return ctrl.Result{}, r.Update(ctx, dr)
+	}
+
+	// Strangler-fig: deletes of rust-owned types are a no-op for Go; the
+	// owning Rust service is responsible for its own finalizer/cleanup.
+	if rustOwnedTypes()[dr.Spec.Type] {
+		logger.Info("skipping rust-owned type delete", "name", dr.Name, "type", dr.Spec.Type)
+		return ctrl.Result{}, nil
 	}
 
 	// Dispatch to engine-specific delete handler, collecting errors

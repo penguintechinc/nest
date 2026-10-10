@@ -2521,3 +2521,86 @@ func TestReconcileRejectsTypeCategoryMismatch(t *testing.T) {
 		t.Fatalf("phase = %q, want Failed", got.Status.Phase)
 	}
 }
+
+// TestReconcileRustOwnedTypeSkip verifies the Go controller's strangler-fig
+// skip: a DataResource whose spec.type is listed in NEST_RUST_OWNED_TYPES is
+// left entirely alone by reconcileCreate — no provisioner dispatch, no
+// Failed phase — because lifecycle ownership for that type has moved to the
+// Rust svc-streaming service. With the env var unset, a type the Go switch
+// doesn't recognize still falls through to the pre-existing "unsupported
+// type" error, proving the skip is additive rather than a silent swallow of
+// every unrecognized type.
+//
+// spec.category is intentionally left unset: the valkey-stream→streaming
+// entry in apis/v1/categories.yaml lands via a separate, parallel task, so
+// asserting category here would couple this test to that unmerged change.
+// Category is optional on DataResourceSpec and the pre-existing
+// category-validation block (which runs before this skip) is a no-op when
+// it's empty, so this still exercises exactly the code path this task adds.
+func TestReconcileRustOwnedTypeSkip(t *testing.T) {
+	newDR := func(name string) *nestv1.DataResource {
+		return &nestv1.DataResource{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec: nestv1.DataResourceSpec{
+				Type:   "valkey-stream",
+				Tenant: "tenant-1",
+				Class:  "standard",
+			},
+			Status: nestv1.DataResourceStatus{Phase: nestv1.PhasePending},
+		}
+	}
+
+	t.Run("env set - skips provisioning", func(t *testing.T) {
+		t.Setenv("NEST_RUST_OWNED_TYPES", "valkey-stream")
+
+		scheme := newTestScheme(t)
+		dr := newDR("rust-owned")
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(dr).
+			WithStatusSubresource(&nestv1.DataResource{}).
+			Build()
+		r := &DataResourceReconciler{Client: fakeClient, Scheme: scheme}
+
+		_, err := r.Reconcile(context.Background(), ctrl.Request{
+			NamespacedName: types.NamespacedName{Name: "rust-owned", Namespace: "default"},
+		})
+		if err != nil {
+			t.Fatalf("reconcile returned error for rust-owned type: %v", err)
+		}
+
+		var got nestv1.DataResource
+		if gerr := fakeClient.Get(context.Background(), types.NamespacedName{Name: "rust-owned", Namespace: "default"}, &got); gerr != nil {
+			t.Fatalf("get: %v", gerr)
+		}
+		if got.Status.Phase == nestv1.PhaseFailed {
+			t.Fatalf("phase = Failed, want provisioning to have been skipped entirely for a rust-owned type")
+		}
+	})
+
+	t.Run("env unset - unchanged behavior", func(t *testing.T) {
+		scheme := newTestScheme(t)
+		dr := newDR("not-rust-owned")
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(dr).
+			WithStatusSubresource(&nestv1.DataResource{}).
+			Build()
+		r := &DataResourceReconciler{Client: fakeClient, Scheme: scheme}
+
+		_, err := r.Reconcile(context.Background(), ctrl.Request{
+			NamespacedName: types.NamespacedName{Name: "not-rust-owned", Namespace: "default"},
+		})
+		if err == nil {
+			t.Fatalf("expected unsupported-type error with NEST_RUST_OWNED_TYPES unset")
+		}
+
+		var got nestv1.DataResource
+		if gerr := fakeClient.Get(context.Background(), types.NamespacedName{Name: "not-rust-owned", Namespace: "default"}, &got); gerr != nil {
+			t.Fatalf("get: %v", gerr)
+		}
+		if got.Status.Phase != nestv1.PhaseFailed {
+			t.Fatalf("phase = %q, want Failed (unchanged pre-existing behavior for an unrecognized type)", got.Status.Phase)
+		}
+	})
+}
