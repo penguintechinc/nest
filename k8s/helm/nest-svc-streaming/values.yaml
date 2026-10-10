@@ -1,0 +1,130 @@
+# nest-svc-streaming — Rust kube-rs controller for the valkey-stream
+# DataResource type (Phase 1 Go->Rust strangler). Reconcile-only: no
+# inbound traffic other than its own :9090 metrics/health endpoint.
+#
+# Base defaults here are intentionally small (alpha/beta/gamma-sized);
+# values-prod.yaml raises replicas/resources and pins the image by digest,
+# mirroring the sibling nest-controller chart's convention in this repo.
+
+image:
+  # PenguinTech-owned image: tag OK alpha/beta/gamma; values-prod.yaml pins
+  # by digest (see image.digest below — mutable tags forbidden in prod).
+  repository: ghcr.io/penguintechinc/nest/svc-streaming
+  tag: "latest"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+# This is a leader-elected singleton controller (kube-rs Lease-based leader
+# election), not a horizontally-scaled API — only one replica is ever
+# "active" at a time. Extra replicas (values-prod.yaml) buy failover speed,
+# not throughput, so no HorizontalPodAutoscaler is shipped (matches
+# nest-controller, the Go analog of this chart).
+leaderElection:
+  enabled: true
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+# Metrics/health-only Service — svc-streaming takes no other inbound traffic.
+service:
+  type: ClusterIP
+  port: 9090
+  targetPort: 9090
+
+probes:
+  liveness:
+    path: /healthz
+    port: 9090
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    port: 9090
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# Non-secret env, rendered into a ConfigMap and loaded via envFrom.
+env:
+  RUST_LOG: warn
+  OTEL_SERVICE_NAME: svc-streaming
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://nest-otel-collector-opentelemetry-collector.nest.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
+  POSTHOG_HOST: "https://us.i.posthog.com"
+  LICENSE_SERVER_URL: "https://license.penguintech.io"
+  # Strangler toggle: this is the authoritative, single source of the
+  # rust-owned type set consumed by both this controller's reconcile
+  # predicate and the Go k8s-controller's skip check (NEST_RUST_OWNED_TYPES
+  # must be kept identical between the two charts' env — see
+  # k8s/helm/nest-controller values for the Go side).
+  NEST_RUST_OWNED_TYPES: "valkey-stream"
+
+# Secret-backed env — never hardcoded; references an externally-managed
+# Secret (Vault / Sealed Secrets / External Secrets Operator), never created
+# by this chart. POSTHOG_API_KEY is the only sensitive value svc-streaming
+# needs; LICENSE_SERVER_URL/POSTHOG_HOST above are non-sensitive endpoints.
+secretEnv:
+  posthogApiKey:
+    secretName: nest-svc-streaming-secrets
+    secretKey: posthog-api-key
+
+serviceAccount:
+  create: true
+  name: ""
+
+rbac:
+  create: true
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  path: /metrics
+
+networkPolicy:
+  enabled: true
+  # Namespaces allowed cross-namespace egress/ingress. Same-namespace pods
+  # communicate freely under the default-deny baseline — only cross-
+  # namespace/external destinations need explicit allow rules.
+  kubeSystemNamespace: kube-system
+  monitoringNamespace: monitoring
+
+# PSA `restricted` labels for the shared `nest` namespace are documented
+# here, not applied unconditionally: the `nest` namespace is created once,
+# outside Helm (k8s/kustomize/base/namespace.yaml), and every nest-* chart
+# installs into it independently (no umbrella chart owns it). A chart-owned
+# Namespace object would race/conflict with every other chart's install.
+# Set namespace.manage=true in exactly one bootstrap release to apply these
+# labels; leave false (default) everywhere else.
+namespace:
+  manage: false
+  name: nest
+  podSecurityLabels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
