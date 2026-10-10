@@ -2,14 +2,17 @@ package v1
 
 import "testing"
 
-// controllerTypes is the exact set the k8s-controller switch dispatches
-// (dataresource_controller.go create-path switch). The mapping must cover
-// all of them and nothing else.
+// controllerTypes is the exact set the k8s-controller recognizes on create —
+// either via the dataresource_controller.go create-path switch, or (for
+// valkey-stream, Phase 1 svc-streaming strangler) via the
+// NEST_RUST_OWNED_TYPES early-return that hands the type to the Rust service
+// instead of a switch case. The mapping must cover all of them and nothing
+// else.
 var controllerTypes = []string{
 	"postgres", "mariadb", "mysql", "object", "pvc/block", "pvc/file",
 	"keyvalue", "kafka", "search", "rockfs", "vector", "clickhouse",
 	"timeseries", "warehouse/trino", "lakehouse/iceberg", "nfs", "iscsi",
-	"filesystem",
+	"filesystem", "valkey-stream",
 }
 
 func TestEveryControllerTypeHasCategory(t *testing.T) {

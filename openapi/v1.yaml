@@ -837,18 +837,19 @@ components:
           iscsi,
           filesystem,
           kafka,
+          valkey-stream,
           search,
           clickhouse,
           warehouse/trino,
           lakehouse/iceberg,
         ]
       description: >-
-        Storage resource type. Exactly the 18 engine strings in the
+        Storage resource type. Exactly the 19 engine strings in the
         type->category SSOT (apis/v1/categories.yaml), grouped there into
         the six categories: database (postgres, mariadb, mysql, keyvalue,
         timeseries, vector, rockfs), object (object), volume (pvc/block,
-        pvc/file, nfs, iscsi, filesystem), streaming (kafka), search
-        (search), analytics (clickhouse, warehouse/trino, lakehouse/iceberg).
+        pvc/file, nfs, iscsi, filesystem), streaming (kafka, valkey-stream),
+        search (search), analytics (clickhouse, warehouse/trino, lakehouse/iceberg).
 
     Category:
       type: string
