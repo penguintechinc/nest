@@ -7,32 +7,16 @@
 use std::sync::Arc;
 
 use opentelemetry::metrics::{Counter, Histogram, MeterProvider as _};
-use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::KeyValue;
-use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
-use opentelemetry_otlp::WithExportConfig as _;
-use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
-use opentelemetry_sdk::trace::SdkTracerProvider;
-use opentelemetry_sdk::Resource;
 use prometheus::{
     Encoder, HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder,
 };
-use tracing_subscriber::layer::SubscriberExt as _;
-use tracing_subscriber::util::SubscriberInitExt as _;
-use tracing_subscriber::EnvFilter;
 
 use crate::error::{Error, Result};
 
 /// Default `OTEL_SERVICE_NAME`.
 pub const DEFAULT_SERVICE_NAME: &str = "svc-streaming";
-
-/// Owns the OTel providers so they can be flushed on shutdown.
-pub struct Telemetry {
-    traces: Option<SdkTracerProvider>,
-    logs: Option<SdkLoggerProvider>,
-    metrics: Option<SdkMeterProvider>,
-}
 
 /// Reconcile instruments, recorded to both OTel (OTLP) and Prometheus
 /// (`/metrics`) so either transport sees the same signal.
@@ -107,6 +91,17 @@ impl Metrics {
     }
 }
 
+/// Returns the OTLP endpoint only when set and non-empty.
+pub fn resolve_endpoint(raw: Option<String>) -> Option<String> {
+    raw.filter(|e| !e.is_empty())
+}
+
+/// Returns `OTEL_SERVICE_NAME` or [`DEFAULT_SERVICE_NAME`] when unset/empty.
+pub fn resolve_service_name(raw: Option<String>) -> String {
+    raw.filter(|n| !n.is_empty())
+        .unwrap_or_else(|| DEFAULT_SERVICE_NAME.to_string())
+}
+
 /// Builds a [`Metrics`] with an in-process (no-export) meter provider —
 /// used when OTLP is not configured, and by tests.
 pub fn local_metrics() -> Result<Arc<Metrics>> {
@@ -115,114 +110,22 @@ pub fn local_metrics() -> Result<Arc<Metrics>> {
     )?))
 }
 
-impl Telemetry {
-    /// Initializes the global `tracing` subscriber. When
-    /// `OTEL_EXPORTER_OTLP_ENDPOINT` is set, logs/traces/metrics are also
-    /// exported over OTLP; otherwise only the stdout fmt layer is active
-    /// (the controller still runs; exporter absence is not an error).
-    pub fn init() -> Result<(Self, Arc<Metrics>)> {
-        let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-        let fmt = tracing_subscriber::fmt::layer().with_target(true);
-        let endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
-            .ok()
-            .filter(|e| !e.is_empty());
-        let Some(endpoint) = endpoint else {
-            tracing_subscriber::registry()
-                .with(filter)
-                .with(fmt)
-                .try_init()
-                .map_err(|e| Error::Config(format!("tracing init: {e}")))?;
-            tracing::warn!("OTEL_EXPORTER_OTLP_ENDPOINT unset; OTLP export disabled");
-            let metrics = local_metrics()?;
-            return Ok((
-                Self {
-                    traces: None,
-                    logs: None,
-                    metrics: None,
-                },
-                metrics,
-            ));
-        };
-
-        let service =
-            std::env::var("OTEL_SERVICE_NAME").unwrap_or_else(|_| DEFAULT_SERVICE_NAME.to_string());
-        let resource = Resource::builder().with_service_name(service).build();
-        let otlp = |e: opentelemetry_otlp::ExporterBuildError| {
-            Error::Config(format!("OTLP exporter: {e}"))
-        };
-
-        let span_exporter = opentelemetry_otlp::SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint(endpoint.clone())
-            .build()
-            .map_err(otlp)?;
-        let traces = SdkTracerProvider::builder()
-            .with_resource(resource.clone())
-            .with_batch_exporter(span_exporter)
-            .build();
-
-        let log_exporter = opentelemetry_otlp::LogExporter::builder()
-            .with_tonic()
-            .with_endpoint(endpoint.clone())
-            .build()
-            .map_err(otlp)?;
-        let logs = SdkLoggerProvider::builder()
-            .with_resource(resource.clone())
-            .with_batch_exporter(log_exporter)
-            .build();
-
-        let metric_exporter = opentelemetry_otlp::MetricExporter::builder()
-            .with_tonic()
-            .with_endpoint(endpoint)
-            .build()
-            .map_err(otlp)?;
-        let meter = SdkMeterProvider::builder()
-            .with_resource(resource)
-            .with_periodic_exporter(metric_exporter)
-            .build();
-
-        tracing_subscriber::registry()
-            .with(filter)
-            .with(fmt)
-            .with(OpenTelemetryTracingBridge::new(&logs))
-            .with(tracing_opentelemetry::layer().with_tracer(traces.tracer("svc-streaming")))
-            .try_init()
-            .map_err(|e| Error::Config(format!("tracing init: {e}")))?;
-
-        let metrics = Arc::new(Metrics::new(&meter)?);
-        Ok((
-            Self {
-                traces: Some(traces),
-                logs: Some(logs),
-                metrics: Some(meter),
-            },
-            metrics,
-        ))
-    }
-
-    /// Flushes and shuts down all exporters (best-effort, errors logged).
-    pub fn shutdown(self) {
-        if let Some(p) = self.traces {
-            if let Err(e) = p.shutdown() {
-                tracing::warn!(error = %e, "trace exporter shutdown failed");
-            }
-        }
-        if let Some(p) = self.logs {
-            if let Err(e) = p.shutdown() {
-                tracing::warn!(error = %e, "log exporter shutdown failed");
-            }
-        }
-        if let Some(p) = self.metrics {
-            if let Err(e) = p.shutdown() {
-                tracing::warn!(error = %e, "metric exporter shutdown failed");
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoint_and_service_name_branching() {
+        assert_eq!(resolve_endpoint(None), None);
+        assert_eq!(resolve_endpoint(Some(String::new())), None);
+        assert_eq!(
+            resolve_endpoint(Some("http://c:4317".into())).as_deref(),
+            Some("http://c:4317")
+        );
+        assert_eq!(resolve_service_name(None), "svc-streaming");
+        assert_eq!(resolve_service_name(Some(String::new())), "svc-streaming");
+        assert_eq!(resolve_service_name(Some("x".into())), "x");
+    }
 
     #[test]
     fn metrics_record_and_render_prometheus_text() {

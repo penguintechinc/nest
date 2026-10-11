@@ -885,7 +885,7 @@ pub struct Context {
     /// Kubernetes client backing the production [`KubeStore`].
     pub client: Client,
     /// `streaming` category gate (PostHog flag + license tier).
-    pub gate: nest_gating::Gate,
+    pub gate: Arc<nest_gating::Gate>,
 }
 
 /// Deletes the five managed Valkey objects for `dr_name` in `tenant`'s
@@ -918,7 +918,7 @@ async fn apply<S: Store>(
     dr: &DataResource,
     dr_namespace: &str,
     dr_name: &str,
-    gate: &nest_gating::Gate,
+    gate: &Arc<nest_gating::Gate>,
     store: &S,
 ) -> Result<Action> {
     // `spec.tenant` is the write namespace for every managed object. Its
@@ -932,14 +932,16 @@ async fn apply<S: Store>(
         .and_then(|s| s.conditions.clone())
         .unwrap_or_default();
 
-    match gate::check(
+    match gate::check_blocking(
         gate,
         dr_namespace,
         tenant,
         generation,
         existing_conditions.clone(),
         now(),
-    ) {
+    )
+    .await?
+    {
         gate::Decision::Denied(status) => {
             store.patch_status(dr_namespace, dr_name, &status).await?;
             return Ok(Action::requeue(Duration::from_secs(60)));
@@ -1085,7 +1087,7 @@ async fn apply<S: Store>(
 #[cfg(test)]
 pub async fn reconcile_inner<S: Store>(
     dr: &DataResource,
-    gate: &nest_gating::Gate,
+    gate: &Arc<nest_gating::Gate>,
     store: &S,
 ) -> Result<Action> {
     let dr_name = dr.metadata.name.clone().ok_or(Error::MissingName)?;
@@ -1214,11 +1216,11 @@ mod tests {
         }
     }
 
-    fn gate_on() -> nest_gating::Gate {
-        nest_gating::Gate::new(AlwaysFlag(true), FreeTier)
+    fn gate_on() -> Arc<nest_gating::Gate> {
+        Arc::new(nest_gating::Gate::new(AlwaysFlag(true), FreeTier))
     }
-    fn gate_off() -> nest_gating::Gate {
-        nest_gating::Gate::new(AlwaysFlag(false), FreeTier)
+    fn gate_off() -> Arc<nest_gating::Gate> {
+        Arc::new(nest_gating::Gate::new(AlwaysFlag(false), FreeTier))
     }
 
     /// In-memory [`Store`] fake: records every call so reconcile-level

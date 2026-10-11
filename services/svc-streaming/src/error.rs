@@ -43,6 +43,10 @@ pub enum Error {
     #[error("finalizer error: {0}")]
     Finalizer(#[source] Box<kube::runtime::finalizer::Error<Error>>),
 
+    /// The blocking gate-evaluation task panicked or was cancelled.
+    #[error("gate evaluation task failed: {0}")]
+    GateTask(String),
+
     /// A `DataResource` had no `metadata.namespace` set — should never
     /// happen for a namespaced custom resource read back from the API
     /// server.

@@ -17,17 +17,17 @@ nest-gating = { path = "../../crates/nest-gating", version = "0.1.0", features =
 tokio = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
-futures = "0.3.34"
+futures = "=0.3.34"
 # Health/readiness/metrics HTTP surface on :9090.
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 # Prometheus text exposition for the secondary /metrics scrape surface.
-prometheus = { version = "0.14.0", default-features = false }
+prometheus = { version = "=0.14.0", default-features = false }
 # OTel logs + metrics + traces over OTLP (endpoint env-configured).
 opentelemetry = "=0.33.1"
 opentelemetry_sdk = { version = "=0.33.1", features = ["rt-tokio"] }
 opentelemetry-otlp = { version = "=0.33.1", features = ["grpc-tonic", "logs", "metrics", "trace"] }
 opentelemetry-appender-tracing = "=0.33.1"
-tracing-opentelemetry = "0.34.0"
+tracing-opentelemetry = "=0.34.0"
 # Direct CSPRNG primitive (not the `rand` crate) so password generation can
 # fail closed (`Result`) on an OS RNG error instead of `rand`'s infallible
 # `Rng` trait methods, which panic internally rather than returning `Err`.

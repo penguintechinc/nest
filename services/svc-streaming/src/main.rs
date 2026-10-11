@@ -14,6 +14,8 @@ pub mod crd;
 pub mod error;
 pub mod gate;
 pub mod lease;
+pub mod lease_io;
+pub mod otlp;
 pub mod reconcile;
 pub mod server;
 pub mod telemetry;
@@ -79,7 +81,7 @@ async fn termination() -> Result<()> {
 /// Blocks until this replica holds the lease (or shutdown is requested,
 /// returning `false`).
 async fn acquire_leadership(
-    elector: &lease::LeaderElector,
+    elector: &lease_io::LeaderElector,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<bool> {
     loop {
@@ -101,7 +103,7 @@ async fn acquire_leadership(
 /// Renews the lease until shutdown; sends `true` on `lost` if leadership is
 /// lost or renewals keep failing past the lease duration.
 async fn renew_loop(
-    elector: Arc<lease::LeaderElector>,
+    elector: Arc<lease_io::LeaderElector>,
     mut shutdown: watch::Receiver<bool>,
     lost: watch::Sender<bool>,
 ) {
@@ -120,7 +122,7 @@ async fn renew_loop(
             }
             Err(e) => {
                 tracing::warn!(error = %e, "lease renewal failed");
-                if last_ok.elapsed() > lease::LEASE_DURATION {
+                if lease::should_step_down(last_ok.elapsed()) {
                     tracing::error!("lease renewals failing past lease duration; stepping down");
                     let _ = lost.send(true);
                     return;
@@ -132,7 +134,7 @@ async fn renew_loop(
 
 /// Runs the controller under the lease until shutdown or leadership loss.
 async fn run() -> Result<()> {
-    let (telemetry, metrics) = telemetry::Telemetry::init()?;
+    let (telemetry, metrics) = otlp::Telemetry::init()?;
     let outcome = run_inner(metrics).await;
     if let Err(e) = &outcome {
         tracing::error!(error = %e, "svc-streaming exiting with error");
@@ -168,7 +170,7 @@ async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
     let rt = Arc::new(Runtime {
         inner: Arc::new(reconcile::Context {
             client: client.clone(),
-            gate,
+            gate: Arc::new(gate),
         }),
         owned,
         metrics: metrics.clone(),
@@ -208,7 +210,7 @@ async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
     let ns = std::env::var("NEST_NAMESPACE").unwrap_or_else(|_| "default".to_string());
     let identity = std::env::var("POD_NAME")
         .unwrap_or_else(|_| format!("svc-streaming-{}", std::process::id()));
-    let elector = Arc::new(lease::LeaderElector::new(
+    let elector = Arc::new(lease_io::LeaderElector::new(
         Api::<Lease>::namespaced(client.clone(), &ns),
         LEASE_NAME,
         identity,

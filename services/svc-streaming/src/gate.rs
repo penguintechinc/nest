@@ -71,6 +71,35 @@ pub fn check(
     })
 }
 
+/// Async wrapper over [`check`]: `Gate::evaluate` does blocking HTTP
+/// (PostHog via `ureq`, up to 5s), so it runs on tokio's blocking pool and a
+/// slow/hung flag endpoint can never stall the executor. Behavior (decision
+/// and fail-safe) is identical to [`check`].
+pub async fn check_blocking(
+    gate: &std::sync::Arc<nest_gating::Gate>,
+    namespace: &str,
+    tenant: &str,
+    observed_generation: Option<i64>,
+    existing_conditions: Vec<Condition>,
+    last_transition_time: Time,
+) -> crate::error::Result<Decision> {
+    let gate = gate.clone();
+    let namespace = namespace.to_owned();
+    let tenant = tenant.to_owned();
+    tokio::task::spawn_blocking(move || {
+        check(
+            &gate,
+            &namespace,
+            &tenant,
+            observed_generation,
+            existing_conditions,
+            last_transition_time,
+        )
+    })
+    .await
+    .map_err(|e| crate::error::Error::GateTask(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +190,19 @@ mod tests {
         };
         let conditions = status.conditions.expect("conditions must be set");
         assert_eq!(conditions.len(), 1, "must upsert in place, not duplicate");
+    }
+
+    #[tokio::test]
+    async fn check_blocking_matches_check_for_allow_and_deny() {
+        let on = std::sync::Arc::new(nest_gating::Gate::new(AlwaysFlag(true), FreeTier));
+        let off = std::sync::Arc::new(nest_gating::Gate::new(AlwaysFlag(false), FreeTier));
+        let allowed = check_blocking(&on, "ns", "t", None, vec![], now())
+            .await
+            .expect("join");
+        assert!(matches!(allowed, Decision::Allowed));
+        let denied = check_blocking(&off, "ns", "t", None, vec![], now())
+            .await
+            .expect("join");
+        assert!(matches!(denied, Decision::Denied(_)));
     }
 }

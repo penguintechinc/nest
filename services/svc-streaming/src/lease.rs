@@ -1,22 +1,28 @@
-//! Leader election over a `coordination.k8s.io/v1` Lease. The decision
-//! logic ([`evaluate`]) is pure and unit-tested; [`LeaderElector`] does the
-//! get/create/replace I/O with optimistic concurrency (a stale
-//! `resourceVersion` yields a 409, i.e. someone else won the race).
+//! Pure leader-election logic for a `coordination.k8s.io/v1` Lease: the
+//! acquire/renew decision ([`evaluate`]) and the step-down timing
+//! ([`should_step_down`]). The I/O half lives in `lease_io`.
 
 use std::time::Duration;
 
-use k8s_openapi::api::coordination::v1::{Lease, LeaseSpec};
+use k8s_openapi::api::coordination::v1::LeaseSpec;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::MicroTime;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
-use kube::api::{ObjectMeta, PostParams};
-use kube::Api;
-
-use crate::error::Result;
 
 /// Lease validity window; a holder that fails to renew within it loses the lease.
 pub const LEASE_DURATION: Duration = Duration::from_secs(15);
 /// How often the holder renews / a candidate retries.
 pub const RENEW_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Step down after this long without a successful renewal: 2/3 of
+/// [`LEASE_DURATION`], so we stop reconciling well before another replica can
+/// legally take the lease (avoids a split-brain window).
+pub const STEP_DOWN_AFTER: Duration = Duration::from_secs(10);
+
+/// True when renewals have been failing for long enough that this replica
+/// must stop acting as leader.
+pub fn should_step_down(since_last_ok: Duration) -> bool {
+    since_last_ok >= STEP_DOWN_AFTER
+}
 
 /// What this candidate should do given the observed lease state.
 #[derive(Debug, PartialEq, Eq)]
@@ -44,89 +50,6 @@ pub fn evaluate(spec: &LeaseSpec, identity: &str, now: Timestamp) -> LeaseAction
                 _ => LeaseAction::Acquire,
             }
         }
-    }
-}
-
-/// Lease-backed leader elector for one identity.
-pub struct LeaderElector {
-    api: Api<Lease>,
-    name: String,
-    identity: String,
-}
-
-impl LeaderElector {
-    /// Creates an elector for lease `name` held as `identity` (the pod name).
-    pub fn new(api: Api<Lease>, name: impl Into<String>, identity: impl Into<String>) -> Self {
-        Self {
-            api,
-            name: name.into(),
-            identity: identity.into(),
-        }
-    }
-
-    fn spec(&self, acquire: Option<MicroTime>, transitions: i32, now: Timestamp) -> LeaseSpec {
-        LeaseSpec {
-            holder_identity: Some(self.identity.clone()),
-            lease_duration_seconds: Some(LEASE_DURATION.as_secs() as i32),
-            acquire_time: acquire,
-            renew_time: Some(MicroTime(now)),
-            lease_transitions: Some(transitions),
-            ..Default::default()
-        }
-    }
-
-    /// One acquire-or-renew attempt. `Ok(true)` = we hold the lease now;
-    /// `Ok(false)` = someone else does (or we lost a write race).
-    pub async fn try_acquire_or_renew(&self) -> Result<bool> {
-        let now = Timestamp::now();
-        let Some(mut lease) = self.api.get_opt(&self.name).await? else {
-            let lease = Lease {
-                metadata: ObjectMeta {
-                    name: Some(self.name.clone()),
-                    ..Default::default()
-                },
-                spec: Some(self.spec(Some(MicroTime(now)), 0, now)),
-            };
-            return match self.api.create(&PostParams::default(), &lease).await {
-                Ok(_) => Ok(true),
-                Err(kube::Error::Api(e)) if e.code == 409 => Ok(false),
-                Err(e) => Err(e.into()),
-            };
-        };
-        let cur = lease.spec.clone().unwrap_or_default();
-        let transitions = cur.lease_transitions.unwrap_or(0);
-        let new_spec = match evaluate(&cur, &self.identity, now) {
-            LeaseAction::HeldByOther => return Ok(false),
-            LeaseAction::Renew => self.spec(cur.acquire_time.clone(), transitions, now),
-            LeaseAction::Acquire => self.spec(Some(MicroTime(now)), transitions + 1, now),
-        };
-        lease.spec = Some(new_spec);
-        match self
-            .api
-            .replace(&self.name, &PostParams::default(), &lease)
-            .await
-        {
-            Ok(_) => Ok(true),
-            Err(kube::Error::Api(e)) if e.code == 409 => Ok(false),
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// Releases the lease (clears the holder) so a successor need not wait
-    /// out the full duration. Best-effort; only clears if we still hold it.
-    pub async fn release(&self) -> Result<()> {
-        if let Some(mut lease) = self.api.get_opt(&self.name).await? {
-            let mut spec = lease.spec.clone().unwrap_or_default();
-            if spec.holder_identity.as_deref() == Some(self.identity.as_str()) {
-                spec.holder_identity = None;
-                spec.renew_time = None;
-                lease.spec = Some(spec);
-                self.api
-                    .replace(&self.name, &PostParams::default(), &lease)
-                    .await?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -179,5 +102,13 @@ mod tests {
             evaluate(&spec(Some("other"), None), "me", now),
             LeaseAction::Acquire
         );
+    }
+
+    #[test]
+    fn step_down_at_two_thirds_of_lease_duration() {
+        assert_eq!(STEP_DOWN_AFTER * 3, LEASE_DURATION * 2);
+        assert!(!should_step_down(Duration::from_secs(9)));
+        assert!(should_step_down(STEP_DOWN_AFTER));
+        assert!(should_step_down(LEASE_DURATION));
     }
 }
