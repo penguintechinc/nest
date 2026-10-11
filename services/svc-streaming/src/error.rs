@@ -20,6 +20,34 @@ pub enum Error {
     /// Required configuration (env var, CLI flag) was missing or invalid.
     #[error("configuration error: {0}")]
     Config(String),
+
+    /// The system CSPRNG failed while generating a Valkey auth password.
+    /// Fails closed (propagated as `Err`) rather than falling back to a
+    /// weaker source — mirrors the Go reconciler's `generateRandomPassword`.
+    #[error("CSPRNG failure generating password: {0}")]
+    Rng(#[from] getrandom::Error),
+
+    /// `spec.replicas.write` was present but `default` was `<= 0` — mirrors
+    /// the Go reconciler's `invalid replica count: %d (must be > 0)` guard.
+    #[error("invalid replica count: {0} (must be > 0)")]
+    InvalidReplicaCount(i32),
+
+    /// A `DataResource` (or a child object being built for one) had no
+    /// `metadata.name` set — should never happen for an object read back
+    /// from the API server.
+    #[error("object has no metadata.name")]
+    MissingName,
+
+    /// The `kube::runtime::finalizer` add/remove/apply/cleanup wrapper
+    /// failed.
+    #[error("finalizer error: {0}")]
+    Finalizer(#[source] Box<kube::runtime::finalizer::Error<Error>>),
+
+    /// A `DataResource` had no `metadata.namespace` set — should never
+    /// happen for a namespaced custom resource read back from the API
+    /// server.
+    #[error("DataResource has no metadata.namespace")]
+    MissingNamespace,
 }
 
 /// Convenience alias for `Result<T, Error>`, used throughout `svc-streaming`.
