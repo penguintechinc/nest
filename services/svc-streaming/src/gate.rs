@@ -52,7 +52,7 @@ pub fn check(
         Condition {
             type_: GATED_CONDITION_TYPE.to_string(),
             status: "False".to_string(),
-            reason: "GateDenied".to_string(),
+            reason: decision.code,
             message: decision.message,
             observed_generation,
             last_transition_time,
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(conditions.len(), 1);
         assert_eq!(conditions[0].type_, "Gated");
         assert_eq!(conditions[0].status, "False");
-        assert_eq!(conditions[0].reason, "GateDenied");
+        assert_eq!(conditions[0].reason, nest_gating::FLAG_DISABLED_CODE);
         assert!(status.endpoints.is_none());
         assert!(status.observed_generation.is_none());
     }

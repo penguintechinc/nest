@@ -40,7 +40,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use k8s_openapi::api::apps::v1::{StatefulSet, StatefulSetSpec};
+use k8s_openapi::api::apps::v1::{
+    StatefulSet, StatefulSetPersistentVolumeClaimRetentionPolicy, StatefulSetSpec,
+};
 use k8s_openapi::api::core::v1::{
     ConfigMap, ConfigMapVolumeSource, Container, ContainerPort, EmptyDirVolumeSource, ExecAction,
     PersistentVolumeClaim, PersistentVolumeClaimSpec, PodSecurityContext, PodSpec, PodTemplateSpec,
@@ -529,6 +531,15 @@ pub fn build_statefulset(dr: &DataResource, replicas: i32, storage: &str) -> Sta
         spec: Some(StatefulSetSpec {
             service_name: Some(svc_name),
             replicas: Some(replicas),
+            // Deprovisioning a DataResource deletes its data PVCs (the
+            // StatefulSet controller does not otherwise GC them); scale-down
+            // retains them so replicas can rejoin without data loss.
+            persistent_volume_claim_retention_policy: Some(
+                StatefulSetPersistentVolumeClaimRetentionPolicy {
+                    when_deleted: Some("Delete".to_string()),
+                    when_scaled: Some("Retain".to_string()),
+                },
+            ),
             selector: LabelSelector {
                 match_labels: Some(selector_labels(&dr_name)),
                 ..Default::default()
@@ -679,6 +690,8 @@ pub trait Store: Send + Sync {
         status: &DataResourceStatus,
     ) -> impl Future<Output = Result<()>> + Send;
     /// Replaces `DataResource.metadata.finalizers` with `finalizers`.
+    /// Test-only: production uses `kube::runtime::finalizer` (safe JSON patch).
+    #[cfg(test)]
     fn set_finalizers(
         &self,
         dr_namespace: &str,
@@ -826,6 +839,7 @@ impl Store for KubeStore {
         Ok(())
     }
 
+    #[cfg(test)]
     async fn set_finalizers(
         &self,
         dr_namespace: &str,
@@ -880,7 +894,19 @@ pub struct Context {
 /// additionally owns. Each delete already tolerates `404`, so calling this
 /// more than once (e.g. after a prior cleanup attempt failed partway
 /// through) is safe.
-async fn cleanup<S: Store>(tenant: &str, dr_name: &str, store: &S) -> Result<()> {
+async fn cleanup<S: Store>(
+    dr_namespace: &str,
+    tenant: &str,
+    dr_name: &str,
+    store: &S,
+) -> Result<()> {
+    if tenant != dr_namespace {
+        // Tenant-isolation guard: a mismatched resource never created
+        // objects (see `apply`), so there is nothing to clean — and we must
+        // never delete in a foreign namespace.
+        tracing::warn!("skipping cleanup: spec.tenant != resource namespace");
+        return Ok(());
+    }
     store
         .delete_stateful_set(tenant, &stateful_set_name(tenant, dr_name))
         .await?;
@@ -914,6 +940,33 @@ async fn apply<S: Store>(
         .as_ref()
         .and_then(|s| s.conditions.clone())
         .unwrap_or_default();
+
+    if tenant != dr_namespace {
+        // Tenant isolation: objects are written/deleted in `spec.tenant`'s
+        // namespace, so it must be the resource's own namespace — otherwise
+        // a crafted DataResource could overwrite another tenant's objects.
+        let mut conditions = existing_conditions;
+        upsert_condition(
+            &mut conditions,
+            Condition {
+                type_: "Validated".to_string(),
+                status: "False".to_string(),
+                reason: "TenantNamespaceMismatch".to_string(),
+                message: "spec.tenant must equal the resource namespace".to_string(),
+                observed_generation: generation,
+                last_transition_time: now(),
+            },
+        );
+        let status = DataResourceStatus {
+            phase: Some("Failed".to_string()),
+            conditions: Some(conditions),
+            endpoints: None,
+            observed_generation: None,
+        };
+        store.patch_status(dr_namespace, dr_name, &status).await?;
+        // Permanent spec error: only a spec edit can fix it.
+        return Ok(Action::await_change());
+    }
 
     match gate::check(
         gate,
@@ -1065,6 +1118,7 @@ async fn apply<S: Store>(
 /// - not deleting + finalizer absent → add the finalizer and wait for the
 ///   patch to trigger a fresh reconcile (no apply yet).
 /// - not deleting + finalizer present → [`apply`].
+#[cfg(test)]
 pub async fn reconcile_inner<S: Store>(
     dr: &DataResource,
     gate: &nest_gating::Gate,
@@ -1087,7 +1141,7 @@ pub async fn reconcile_inner<S: Store>(
             // `finalizer_index: None, is_deleting: true` branch.
             return Ok(Action::await_change());
         }
-        cleanup(dr.spec.tenant.as_str(), &dr_name, store).await?;
+        cleanup(&dr_namespace, dr.spec.tenant.as_str(), &dr_name, store).await?;
         let remaining: Vec<String> = finalizers
             .into_iter()
             .filter(|f| f != FINALIZER_NAME)
@@ -1133,7 +1187,7 @@ pub async fn reconcile(dr: Arc<DataResource>, ctx: Arc<Context>) -> Result<Actio
                 apply(&dr, &dr_namespace, &dr_name, &ctx.gate, &store).await
             }
             FinalizerEvent::Cleanup(dr) => {
-                cleanup(dr.spec.tenant.as_str(), &dr_name, &store).await?;
+                cleanup(&dr_namespace, dr.spec.tenant.as_str(), &dr_name, &store).await?;
                 Ok(Action::await_change())
             }
         }
@@ -1623,7 +1677,7 @@ mod tests {
 
     #[tokio::test]
     async fn gate_denied_sets_pending_and_builds_zero_objects() {
-        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
+        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "t1"));
         let store = FakeStore::default();
         let action = reconcile_inner(&dr, &gate_off(), &store).await.unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(60)));
@@ -1641,9 +1695,63 @@ mod tests {
         assert_eq!(conditions[0].status, "False");
     }
 
+    // regression: security review T4 (HIGH) — spec.tenant is unvalidated and
+    // used as the write/delete namespace; it must equal the resource's own.
+    #[tokio::test]
+    async fn tenant_namespace_mismatch_fails_and_creates_zero_objects() {
+        let dr = with_finalizer(with_namespace(sample_dr("events", "victim"), "attacker"));
+        let store = FakeStore::default();
+        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
+        assert_eq!(
+            action,
+            Action::await_change(),
+            "permanent error: no requeue"
+        );
+        assert_eq!(store.total_applied(), 0, "no objects in any namespace");
+        let state = store.state.lock().unwrap();
+        assert!(state.deleted.is_empty());
+        assert_eq!(state.patched_statuses.len(), 1);
+        let status = &state.patched_statuses[0];
+        assert_eq!(status.phase, Some("Failed".to_string()));
+        let c = &status.conditions.as_ref().unwrap()[0];
+        assert_eq!(c.type_, "Validated");
+        assert_eq!(c.status, "False");
+        assert_eq!(c.reason, "TenantNamespaceMismatch");
+        assert_eq!(c.message, "spec.tenant must equal the resource namespace");
+    }
+
+    // regression: security review T4 (HIGH) — cleanup must never delete in a
+    // foreign namespace; it only drops the finalizer.
+    #[tokio::test]
+    async fn tenant_namespace_mismatch_cleanup_deletes_nothing_and_removes_finalizer() {
+        let dr = with_deletion_timestamp(with_finalizer(with_namespace(
+            sample_dr("events", "victim"),
+            "attacker",
+        )));
+        let store = FakeStore::default();
+        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
+        assert_eq!(action, Action::await_change());
+        let state = store.state.lock().unwrap();
+        assert!(state.deleted.is_empty(), "foreign namespace untouched");
+        assert_eq!(state.finalizer_patches, vec![Vec::<String>::new()]);
+    }
+
+    #[test]
+    fn statefulset_deletes_pvcs_on_delete_and_retains_on_scale() {
+        let dr = with_namespace(sample_dr("events", "t1"), "t1");
+        let ss = build_statefulset(&dr, 3, "1Gi");
+        let policy = ss
+            .spec
+            .unwrap()
+            .persistent_volume_claim_retention_policy
+            .unwrap();
+        assert_eq!(policy.when_deleted.as_deref(), Some("Delete"));
+        assert_eq!(policy.when_scaled.as_deref(), Some("Retain"));
+    }
+
     #[tokio::test]
     async fn missing_finalizer_adds_it_and_defers_apply() {
-        let dr = with_namespace(sample_dr("events", "t1"), "nest");
+        let dr = with_namespace(sample_dr("events", "t1"), "t1");
         let store = FakeStore::default();
         let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
         assert_eq!(action, Action::await_change());
@@ -1659,7 +1767,7 @@ mod tests {
 
     #[tokio::test]
     async fn first_apply_creates_objects_and_sets_provisioning() {
-        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
+        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "t1"));
         let store = FakeStore::default(); // existing_stateful_set_ready = None => "not found yet"
         let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(15)));
@@ -1687,7 +1795,7 @@ mod tests {
 
     #[tokio::test]
     async fn ready_statefulset_sets_ready_phase_and_endpoint() {
-        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
+        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "t1"));
         let store = FakeStore::with_stateful_set_ready(1); // 1/1 ready
         let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(300)));
@@ -1705,7 +1813,7 @@ mod tests {
 
     #[tokio::test]
     async fn not_yet_ready_statefulset_stays_provisioning() {
-        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
+        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "t1"));
         let store = FakeStore::with_stateful_set_ready(0); // exists, 0/1 ready
         let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(15)));
@@ -1722,7 +1830,7 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_replica_count_sets_failed_and_returns_err() {
-        let mut dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
+        let mut dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "t1"));
         dr.spec.replicas = Some(ReplicaConfig {
             write: Some(ReplicaCountSpec::default()), // default=0 => invalid
             read: None,
@@ -1742,7 +1850,7 @@ mod tests {
 
     #[tokio::test]
     async fn existing_password_is_reused_not_rotated() {
-        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
+        let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "t1"));
         let store = FakeStore::with_password("existing-pw-0123456789012345678901");
         reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
 
@@ -1756,7 +1864,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_without_finalizer_is_a_noop() {
-        let dr = with_deletion_timestamp(with_namespace(sample_dr("events", "t1"), "nest"));
+        let dr = with_deletion_timestamp(with_namespace(sample_dr("events", "t1"), "t1"));
         let store = FakeStore::default();
         let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
         assert_eq!(action, Action::await_change());
@@ -1773,7 +1881,7 @@ mod tests {
     async fn delete_with_finalizer_cleans_up_all_five_objects_and_removes_finalizer() {
         let dr = with_deletion_timestamp(with_finalizer(with_namespace(
             sample_dr("events", "t1"),
-            "nest",
+            "t1",
         )));
         let store = FakeStore::default();
         let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
@@ -1818,7 +1926,7 @@ mod tests {
     /// kube's typed deserialization; `secret_present` toggles GET hits.
     fn canned(method: &str, path: &str, secret_present: bool) -> (u16, serde_json::Value) {
         if path.contains("/dataresources/") {
-            let dr = with_namespace(sample_dr("events", "t1"), "nest");
+            let dr = with_namespace(sample_dr("events", "t1"), "t1");
             return (200, serde_json::to_value(dr).unwrap());
         }
         if method == "DELETE" {
@@ -1898,7 +2006,7 @@ mod tests {
     async fn kube_store_applies_each_kind_in_tenant_namespace() {
         let (client, calls) = mock_client(true, None);
         let store = KubeStore::new(client);
-        let dr = with_namespace(sample_dr("events", "t1"), "nest");
+        let dr = with_namespace(sample_dr("events", "t1"), "t1");
         let password = "p".repeat(32);
         store
             .apply_secret("t1", &build_secret(&dr, &password))
@@ -2004,7 +2112,7 @@ mod tests {
             client,
             gate: gate_on(),
         });
-        let dr = Arc::new(with_namespace(sample_dr("events", "t1"), "nest"));
+        let dr = Arc::new(with_namespace(sample_dr("events", "t1"), "t1"));
         let action = reconcile(dr, ctx).await.unwrap();
         assert_eq!(action, Action::await_change());
         let calls = calls.lock().unwrap();
@@ -2021,7 +2129,7 @@ mod tests {
         });
         let dr = Arc::new(with_deletion_timestamp(with_finalizer(with_namespace(
             sample_dr("events", "t1"),
-            "nest",
+            "t1",
         ))));
         let action = reconcile(dr, ctx).await.unwrap();
         assert_eq!(action, Action::await_change());
@@ -2045,7 +2153,7 @@ mod tests {
         });
         let dr = Arc::new(with_finalizer(with_namespace(
             sample_dr("events", "t1"),
-            "nest",
+            "t1",
         )));
         reconcile(dr, ctx).await.unwrap();
         let calls = calls.lock().unwrap();
