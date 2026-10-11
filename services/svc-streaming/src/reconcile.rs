@@ -12,7 +12,7 @@
 //! owner-reference garbage collection does not reliably cascade on delete.
 //! A dedicated finalizer (`FINALIZER_NAME`, distinct from the Go
 //! controller's `nest.penguintech.io/dataresource`) drives explicit cleanup
-//! instead; see [`reconcile_inner`].
+//! instead; see [`reconcile`].
 //!
 //! Object/field shapes and the replicaof init-container script are ported
 //! from `services/k8s-controller/controllers/keyvalue_reconciler.go`,
@@ -152,15 +152,23 @@ fn selector_labels(dr_name: &str) -> BTreeMap<String, String> {
     ])
 }
 
-fn owner_reference(dr: &DataResource) -> OwnerReference {
-    OwnerReference {
+/// Owner references for a child object, or `None` when the child lives in a
+/// different namespace than the `DataResource`. Cross-namespace owner refs are
+/// invalid and the K8s GC may delete such children, so they are set only when
+/// `spec.tenant` equals the DataResource's namespace; otherwise cleanup relies
+/// on the finalizer (drift is caught by requeue; tracked #40).
+fn owner_references(dr: &DataResource) -> Option<Vec<OwnerReference>> {
+    if dr.metadata.namespace.as_deref() != Some(dr.spec.tenant.as_str()) {
+        return None;
+    }
+    Some(vec![OwnerReference {
         api_version: "nest.penguintech.io/v1".to_string(),
         kind: "DataResource".to_string(),
         name: dr_name_of(dr),
         uid: dr.metadata.uid.clone().unwrap_or_default(),
         block_owner_deletion: Some(true),
         controller: None,
-    }
+    }])
 }
 
 // ---------------------------------------------------------------------
@@ -305,7 +313,7 @@ pub fn build_secret(dr: &DataResource, password: &str) -> Secret {
             name: Some(secret_name(tenant, &dr_name)),
             namespace: Some(tenant.to_string()),
             labels: Some(base_labels(tenant, &dr_name)),
-            owner_references: Some(vec![owner_reference(dr)]),
+            owner_references: owner_references(dr),
             ..Default::default()
         },
         type_: Some("Opaque".to_string()),
@@ -330,7 +338,7 @@ pub fn build_configmap(dr: &DataResource) -> ConfigMap {
             name: Some(config_map_name(tenant, &dr_name)),
             namespace: Some(tenant.to_string()),
             labels: Some(valkey_labels(tenant, &dr_name)),
-            owner_references: Some(vec![owner_reference(dr)]),
+            owner_references: owner_references(dr),
             ..Default::default()
         },
         data: Some(data),
@@ -349,7 +357,7 @@ pub fn build_service(dr: &DataResource) -> Service {
             name: Some(service_name(tenant, &dr_name)),
             namespace: Some(tenant.to_string()),
             labels: Some(valkey_labels(tenant, &dr_name)),
-            owner_references: Some(vec![owner_reference(dr)]),
+            owner_references: owner_references(dr),
             ..Default::default()
         },
         spec: Some(ServiceSpec {
@@ -525,7 +533,7 @@ pub fn build_statefulset(dr: &DataResource, replicas: i32, storage: &str) -> Sta
             name: Some(stateful_set_name(tenant, &dr_name)),
             namespace: Some(tenant.to_string()),
             labels: Some(valkey_labels(tenant, &dr_name)),
-            owner_references: Some(vec![owner_reference(dr)]),
+            owner_references: owner_references(dr),
             ..Default::default()
         },
         spec: Some(StatefulSetSpec {
@@ -583,7 +591,7 @@ pub fn build_pdb(dr: &DataResource, replicas: i32) -> Option<PodDisruptionBudget
             name: Some(pdb_name(tenant, &dr_name)),
             namespace: Some(tenant.to_string()),
             labels: Some(valkey_labels(tenant, &dr_name)),
-            owner_references: Some(vec![owner_reference(dr)]),
+            owner_references: owner_references(dr),
             ..Default::default()
         },
         spec: Some(PodDisruptionBudgetSpec {
@@ -626,7 +634,7 @@ pub(crate) fn upsert_condition(conditions: &mut Vec<Condition>, new: Condition) 
 // Store: Kubernetes I/O factored behind a trait for testability.
 // ---------------------------------------------------------------------
 
-/// Every Kubernetes read/write [`reconcile_inner`] needs for a single
+/// Every Kubernetes read/write [`apply`]/[`cleanup`] need for a single
 /// `valkey-stream` `DataResource`, factored out so unit tests exercise the
 /// full gate/apply/cleanup/finalizer flow against a fake implementation —
 /// no live cluster, no `tower-test` HTTP mocking required. [`KubeStore`] is
@@ -688,15 +696,6 @@ pub trait Store: Send + Sync {
         dr_namespace: &str,
         dr_name: &str,
         status: &DataResourceStatus,
-    ) -> impl Future<Output = Result<()>> + Send;
-    /// Replaces `DataResource.metadata.finalizers` with `finalizers`.
-    /// Test-only: production uses `kube::runtime::finalizer` (safe JSON patch).
-    #[cfg(test)]
-    fn set_finalizers(
-        &self,
-        dr_namespace: &str,
-        dr_name: &str,
-        finalizers: Vec<String>,
     ) -> impl Future<Output = Result<()>> + Send;
     /// Deletes the Secret; a `404` is treated as success (idempotent).
     fn delete_secret(&self, namespace: &str, name: &str)
@@ -835,20 +834,6 @@ impl Store for KubeStore {
         let patch = serde_json::json!({ "status": status });
         self.api::<DataResource>(dr_namespace)
             .patch_status(dr_name, &PatchParams::default(), &Patch::Merge(patch))
-            .await?;
-        Ok(())
-    }
-
-    #[cfg(test)]
-    async fn set_finalizers(
-        &self,
-        dr_namespace: &str,
-        dr_name: &str,
-        finalizers: Vec<String>,
-    ) -> Result<()> {
-        let patch = serde_json::json!({ "metadata": { "finalizers": finalizers } });
-        self.api::<DataResource>(dr_namespace)
-            .patch(dr_name, &PatchParams::default(), &Patch::Merge(patch))
             .await?;
         Ok(())
     }
@@ -1070,74 +1055,11 @@ async fn apply<S: Store>(
     Ok(Action::requeue(Duration::from_secs(requeue_secs)))
 }
 
-/// Core reconcile logic for a single `valkey-stream` `DataResource`,
-/// factored out from [`reconcile`] so unit tests exercise the full
-/// gate/apply/cleanup/finalizer flow against a fake [`Store`] without a
-/// live cluster.
-///
-/// Dispatch mirrors `kube::runtime::finalizer`'s state machine (used by the
-/// production [`reconcile`]; hand-rolled here only so the add/remove patch
-/// is factored behind [`Store`] for cluster-free tests):
-/// - deleting + finalizer present → [`cleanup`], then remove the
-///   finalizer.
-/// - deleting + finalizer absent → nothing to do.
-/// - not deleting + finalizer absent → add the finalizer and wait for the
-///   patch to trigger a fresh reconcile (no apply yet).
-/// - not deleting + finalizer present → [`apply`].
-#[cfg(test)]
-pub async fn reconcile_inner<S: Store>(
-    dr: &DataResource,
-    gate: &Arc<nest_gating::Gate>,
-    store: &S,
-) -> Result<Action> {
-    let dr_name = dr.metadata.name.clone().ok_or(Error::MissingName)?;
-    let dr_namespace = dr
-        .metadata
-        .namespace
-        .clone()
-        .ok_or(Error::MissingNamespace)?;
-    let finalizers = dr.metadata.finalizers.clone().unwrap_or_default();
-    let has_finalizer = finalizers.iter().any(|f| f == FINALIZER_NAME);
-    let deleting = dr.metadata.deletion_timestamp.is_some();
-
-    if deleting {
-        if !has_finalizer {
-            // Nothing to clean up (finalizer already removed, or never
-            // added) — mirrors `kube::runtime::finalizer`'s
-            // `finalizer_index: None, is_deleting: true` branch.
-            return Ok(Action::await_change());
-        }
-        cleanup(dr.spec.tenant.as_str(), &dr_name, store).await?;
-        let remaining: Vec<String> = finalizers
-            .into_iter()
-            .filter(|f| f != FINALIZER_NAME)
-            .collect();
-        store
-            .set_finalizers(&dr_namespace, &dr_name, remaining)
-            .await?;
-        return Ok(Action::await_change());
-    }
-
-    if !has_finalizer {
-        let mut updated = finalizers;
-        updated.push(FINALIZER_NAME.to_string());
-        store
-            .set_finalizers(&dr_namespace, &dr_name, updated)
-            .await?;
-        // No point applying yet — the finalizer patch triggers a fresh
-        // reconcile, mirroring `kube::runtime::finalizer`'s behavior.
-        return Ok(Action::await_change());
-    }
-
-    apply(dr, &dr_namespace, &dr_name, gate, store).await
-}
-
 /// Controller entry point for `valkey-stream` `DataResource`s — the
 /// function wired into `kube::runtime::Controller::run` in a later task.
 /// Wraps [`apply`]/[`cleanup`] in `kube::runtime::finalizer` (safe
 /// JSON-patch add/remove of [`FINALIZER_NAME`]) over the production
-/// [`KubeStore`]; [`reconcile_inner`] is the equivalent dispatch used by
-/// unit tests against a fake store.
+/// [`KubeStore`]. Unit tests drive the same [`apply`]/[`cleanup`] fns directly.
 pub async fn reconcile(dr: Arc<DataResource>, ctx: Arc<Context>) -> Result<Action> {
     let dr_name = dr.metadata.name.clone().ok_or(Error::MissingName)?;
     let dr_namespace = dr
@@ -1244,7 +1166,6 @@ mod tests {
         applied_pdbs: Vec<PodDisruptionBudget>,
         deleted: Vec<(&'static str, String, String)>,
         patched_statuses: Vec<DataResourceStatus>,
-        finalizer_patches: Vec<Vec<String>>,
     }
 
     impl FakeStore {
@@ -1335,20 +1256,6 @@ mod tests {
                 .unwrap()
                 .patched_statuses
                 .push(status.clone());
-            Ok(())
-        }
-
-        async fn set_finalizers(
-            &self,
-            _dr_namespace: &str,
-            _dr_name: &str,
-            finalizers: Vec<String>,
-        ) -> Result<()> {
-            self.state
-                .lock()
-                .unwrap()
-                .finalizer_patches
-                .push(finalizers);
             Ok(())
         }
 
@@ -1638,14 +1545,16 @@ mod tests {
     }
 
     // -------------------------------------------------------------
-    // reconcile_inner tests (gate / apply / cleanup / finalizer).
+    // apply / cleanup tests (the fns the finalizer wrapper dispatches to).
     // -------------------------------------------------------------
 
     #[tokio::test]
     async fn gate_denied_sets_pending_and_builds_zero_objects() {
         let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
         let store = FakeStore::default();
-        let action = reconcile_inner(&dr, &gate_off(), &store).await.unwrap();
+        let action = apply(&dr, "nest", "events", &gate_off(), &store)
+            .await
+            .unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(60)));
 
         assert_eq!(
@@ -1675,26 +1584,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_finalizer_adds_it_and_defers_apply() {
-        let dr = with_namespace(sample_dr("events", "t1"), "nest");
-        let store = FakeStore::default();
-        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
-        assert_eq!(action, Action::await_change());
-
-        let patches = store.state.lock().unwrap().finalizer_patches.clone();
-        assert_eq!(patches, vec![vec![FINALIZER_NAME.to_string()]]);
-        assert_eq!(
-            store.total_applied(),
-            0,
-            "must not apply objects before the finalizer lands"
-        );
-    }
-
-    #[tokio::test]
     async fn first_apply_creates_objects_and_sets_provisioning() {
         let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
         let store = FakeStore::default(); // existing_stateful_set_ready = None => "not found yet"
-        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
+        let action = apply(&dr, "nest", "events", &gate_on(), &store)
+            .await
+            .unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(15)));
 
         let state = store.state.lock().unwrap();
@@ -1722,7 +1617,9 @@ mod tests {
     async fn ready_statefulset_sets_ready_phase_and_endpoint() {
         let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
         let store = FakeStore::with_stateful_set_ready(1); // 1/1 ready
-        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
+        let action = apply(&dr, "nest", "events", &gate_on(), &store)
+            .await
+            .unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(300)));
 
         let state = store.state.lock().unwrap();
@@ -1740,7 +1637,9 @@ mod tests {
     async fn not_yet_ready_statefulset_stays_provisioning() {
         let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
         let store = FakeStore::with_stateful_set_ready(0); // exists, 0/1 ready
-        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
+        let action = apply(&dr, "nest", "events", &gate_on(), &store)
+            .await
+            .unwrap();
         assert_eq!(action, Action::requeue(Duration::from_secs(15)));
 
         let state = store.state.lock().unwrap();
@@ -1761,7 +1660,9 @@ mod tests {
             read: None,
         });
         let store = FakeStore::default();
-        let err = reconcile_inner(&dr, &gate_on(), &store).await.unwrap_err();
+        let err = apply(&dr, "nest", "events", &gate_on(), &store)
+            .await
+            .unwrap_err();
         assert!(matches!(err, Error::InvalidReplicaCount(0)));
 
         let state = store.state.lock().unwrap();
@@ -1777,7 +1678,9 @@ mod tests {
     async fn existing_password_is_reused_not_rotated() {
         let dr = with_finalizer(with_namespace(sample_dr("events", "t1"), "nest"));
         let store = FakeStore::with_password("existing-pw-0123456789012345678901");
-        reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
+        apply(&dr, "nest", "events", &gate_on(), &store)
+            .await
+            .unwrap();
 
         let state = store.state.lock().unwrap();
         let data = state.applied_secrets[0].data.as_ref().unwrap();
@@ -1787,31 +1690,34 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn delete_without_finalizer_is_a_noop() {
-        let dr = with_deletion_timestamp(with_namespace(sample_dr("events", "t1"), "nest"));
-        let store = FakeStore::default();
-        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
-        assert_eq!(action, Action::await_change());
-
-        let state = store.state.lock().unwrap();
-        assert!(
-            state.deleted.is_empty(),
-            "nothing to clean up without the finalizer"
-        );
-        assert!(state.finalizer_patches.is_empty());
+    #[test]
+    fn owner_refs_set_only_when_tenant_matches_dr_namespace() {
+        // same namespace => owner ref set on every built child
+        let same = with_namespace(sample_dr("events", "nest"), "nest");
+        assert_eq!(owner_references(&same).unwrap().len(), 1);
+        assert!(build_configmap(&same).metadata.owner_references.is_some());
+        assert!(build_service(&same).metadata.owner_references.is_some());
+        // cross-namespace => omitted (invalid ref; GC could delete children)
+        let cross = with_namespace(sample_dr("events", "t1"), "nest");
+        assert!(owner_references(&cross).is_none());
+        assert!(build_configmap(&cross).metadata.owner_references.is_none());
+        assert!(build_service(&cross).metadata.owner_references.is_none());
+        assert!(build_statefulset(&cross, 1, "1Gi")
+            .metadata
+            .owner_references
+            .is_none());
     }
 
     #[tokio::test]
-    async fn delete_with_finalizer_cleans_up_all_five_objects_and_removes_finalizer() {
+    async fn cleanup_deletes_all_five_objects_in_tenant_namespace() {
         let dr = with_deletion_timestamp(with_finalizer(with_namespace(
             sample_dr("events", "t1"),
             "nest",
         )));
         let store = FakeStore::default();
-        let action = reconcile_inner(&dr, &gate_on(), &store).await.unwrap();
-        assert_eq!(action, Action::await_change());
-
+        cleanup(dr.spec.tenant.as_str(), "events", &store)
+            .await
+            .unwrap();
         let state = store.state.lock().unwrap();
         let kinds: Vec<&str> = state.deleted.iter().map(|(kind, _, _)| *kind).collect();
         assert_eq!(
@@ -1830,7 +1736,6 @@ mod tests {
                 "objects live in the tenant namespace, not the DataResource's own"
             );
         }
-        assert_eq!(state.finalizer_patches, vec![Vec::<String>::new()]);
     }
 
     // -------------------------------------------------------------
@@ -1996,20 +1901,11 @@ mod tests {
             .patch_status("nest", "events", &DataResourceStatus::default())
             .await
             .unwrap();
-        store
-            .set_finalizers("nest", "events", vec![FINALIZER_NAME.to_string()])
-            .await
-            .unwrap();
         let calls = calls.lock().unwrap();
         assert!(
             calls[0].1.ends_with("/dataresources/events/status"),
             "{}",
             calls[0].1
-        );
-        assert!(
-            calls[1].1.ends_with("/dataresources/events"),
-            "{}",
-            calls[1].1
         );
         assert!(calls.iter().all(|(m, _)| m == "PATCH"), "never a PUT");
     }

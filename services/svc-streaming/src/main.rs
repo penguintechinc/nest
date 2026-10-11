@@ -216,12 +216,15 @@ async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
         identity,
     ));
 
+    // Readiness is leadership-independent: the kube client is built and the
+    // process is up, so standbys are Ready and rollouts never stall on the lease.
+    ready.store(true, Ordering::SeqCst);
+
     let mut wait = stop_rx.clone();
     let result = if acquire_leadership(&elector, &mut wait).await? {
         tracing::info!("leadership acquired; starting controller");
         let (lost_tx, mut lost_rx) = watch::channel(false);
         let renew = tokio::spawn(renew_loop(elector.clone(), stop_rx.clone(), lost_tx));
-        ready.store(true, Ordering::SeqCst);
 
         let mut ctl_stop = stop_rx.clone();
         let shutdown = async move {

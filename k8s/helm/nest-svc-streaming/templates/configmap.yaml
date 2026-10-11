@@ -9,4 +9,3 @@ data:
   {{ $key }}: {{ $value | quote }}
   {{- end }}
   NEST_NAMESPACE: {{ .Release.Namespace | quote }}
-  LEADER_ELECTION_ENABLED: {{ .Values.leaderElection.enabled | quote }}

@@ -25,13 +25,8 @@ rules:
   # --- core (v1): engine resources owned by the valkey-stream reconciler ---
 
   - apiGroups: [""]
-    resources: ["secrets", "configmaps", "services", "persistentvolumeclaims"]
+    resources: ["secrets", "configmaps", "services"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-
-  # Events: reconcile-outcome recording only (kube-rs Recorder), never read.
-  - apiGroups: [""]
-    resources: ["events"]
-    verbs: ["create"]
 
   # --- apps/v1 ---
 

@@ -6,6 +6,13 @@ metadata:
     {{- include "nest-svc-streaming.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Standbys are Ready (readiness is leadership-independent); surge/unavail
+  # of 1 lets a rollout proceed while the old leader still holds the lease.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   selector:
     matchLabels:
       {{- include "nest-svc-streaming.selectorLabels" . | nindent 6 }}
