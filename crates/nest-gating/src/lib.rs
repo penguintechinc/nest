@@ -97,13 +97,13 @@ pub trait TierProvider: Send + Sync {
 /// `spec.licenseTier`, read directly via the Kubernetes API (mirroring the
 /// existing Go `TenantReconciler`). A `KubeTierProvider` built on that lands
 /// with the first paid-tier module (`svc-query`/analytics) — see issue
-/// #<TBD>.
+/// #43.
 pub struct UnconfiguredTierProvider;
 
 impl TierProvider for UnconfiguredTierProvider {
     fn tier(&self, _namespace: &str, _tenant: &str) -> Result<String> {
         Err(anyhow::anyhow!(
-            "no paid-tier license provider is configured in this phase; see issue #<TBD>"
+            "no paid-tier license provider is configured in this phase; see issue #43"
         ))
     }
 }

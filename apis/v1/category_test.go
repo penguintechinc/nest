@@ -2,21 +2,28 @@ package v1
 
 import "testing"
 
-// controllerTypes is the exact set the k8s-controller recognizes on create —
-// either via the dataresource_controller.go create-path switch, or (for
-// valkey-stream, Phase 1 svc-streaming strangler) via the
-// NEST_RUST_OWNED_TYPES early-return that hands the type to the Rust service
-// instead of a switch case. The mapping must cover all of them and nothing
-// else.
+// controllerTypes is the set the Go k8s-controller dispatches on create via
+// the dataresource_controller.go create-path switch.
 var controllerTypes = []string{
 	"postgres", "mariadb", "mysql", "object", "pvc/block", "pvc/file",
 	"keyvalue", "kafka", "search", "rockfs", "vector", "clickhouse",
 	"timeseries", "warehouse/trino", "lakehouse/iceberg", "nfs", "iscsi",
-	"filesystem", "valkey-stream",
+	"filesystem",
+}
+
+// rustOwnedTypes mirrors the Go rustOwnedTypes() helper: types handed to the
+// Rust svc-streaming service (Phase 1 strangler) which the Go controller
+// skips. They still need a category in the mapping.
+var rustOwnedTypes = []string{"valkey-stream"}
+
+// allDispatchedTypes is every type some controller (Go or Rust) owns; the
+// mapping must cover all of them and nothing else.
+func allDispatchedTypes() []string {
+	return append(append([]string{}, controllerTypes...), rustOwnedTypes...)
 }
 
 func TestEveryControllerTypeHasCategory(t *testing.T) {
-	for _, ty := range controllerTypes {
+	for _, ty := range allDispatchedTypes() {
 		if _, ok := CategoryForType(ty); !ok {
 			t.Fatalf("type %q has no category in categories.yaml", ty)
 		}
@@ -25,7 +32,7 @@ func TestEveryControllerTypeHasCategory(t *testing.T) {
 
 func TestNoUnknownTypesInMapping(t *testing.T) {
 	known := map[string]bool{}
-	for _, ty := range controllerTypes {
+	for _, ty := range allDispatchedTypes() {
 		known[ty] = true
 	}
 	for ty := range TypeToCategory {

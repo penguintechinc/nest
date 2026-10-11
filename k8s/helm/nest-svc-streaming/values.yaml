@@ -20,9 +20,8 @@ replicaCount: 1
 # election), not a horizontally-scaled API — only one replica is ever
 # "active" at a time. Extra replicas (values-prod.yaml) buy failover speed,
 # not throughput, so no HorizontalPodAutoscaler is shipped (matches
-# nest-controller, the Go analog of this chart).
-leaderElection:
-  enabled: true
+# nest-controller, the Go analog of this chart). Leader election is always on
+# (Lease); readiness is leadership-independent so standbys are Ready.
 
 resources:
   requests:
@@ -62,7 +61,6 @@ env:
   OTEL_EXPORTER_OTLP_PROTOCOL: grpc
   OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
   POSTHOG_HOST: "https://us.i.posthog.com"
-  LICENSE_SERVER_URL: "https://license.penguintech.io"
   # Strangler toggle: this is the authoritative, single source of the
   # rust-owned type set consumed by both this controller's reconcile
   # predicate and the Go k8s-controller's skip check (NEST_RUST_OWNED_TYPES
@@ -73,7 +71,7 @@ env:
 # Secret-backed env — never hardcoded; references an externally-managed
 # Secret (Vault / Sealed Secrets / External Secrets Operator), never created
 # by this chart. POSTHOG_API_KEY is the only sensitive value svc-streaming
-# needs; LICENSE_SERVER_URL/POSTHOG_HOST above are non-sensitive endpoints.
+# needs; POSTHOG_HOST above is a non-sensitive endpoint.
 secretEnv:
   posthogApiKey:
     secretName: nest-svc-streaming-secrets

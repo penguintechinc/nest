@@ -1,5 +1,5 @@
 //! Axum HTTP surface on `:9090`: `/healthz` (liveness), `/readyz`
-//! (readiness — true once leadership is held and the controller started) and
+//! (readiness — true once the kube client is built and the process is initialized, independent of leadership) and
 //! `/metrics` (Prometheus text exposition). No tenant data is served; these
 //! endpoints are cluster-internal probe/scrape targets only.
 
@@ -17,7 +17,7 @@ use crate::telemetry::Metrics;
 /// Shared state for the HTTP handlers.
 #[derive(Clone)]
 pub struct AppState {
-    /// Flipped true once this replica is leader and the controller is running.
+    /// Flipped true once initialized (leadership-independent).
     pub ready: Arc<AtomicBool>,
     /// Metrics registry rendered by `/metrics`.
     pub metrics: Arc<Metrics>,
@@ -37,7 +37,7 @@ async fn healthz() -> &'static str {
     "ok"
 }
 
-/// Readiness: 200 only once the controller is running under the lease.
+/// Readiness: 200 once initialized; leadership decides who acts, not readiness.
 async fn readyz(State(s): State<AppState>) -> impl IntoResponse {
     if s.ready.load(Ordering::SeqCst) {
         (StatusCode::OK, "ready")

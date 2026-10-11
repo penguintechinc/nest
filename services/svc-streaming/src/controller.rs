@@ -33,16 +33,17 @@ pub fn parse_owned_types(raw: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Strangler predicate: true only when `category` is `streaming` AND
-/// `resource_type` is in `owned`. An empty owned set, a missing category
-/// or any other category/type is false — foreign resources must never be
-/// touched (no finalizer, no children).
+/// Strangler predicate keyed on type membership in `owned` alone (matching
+/// the Go controller's type-only skip, so an unset `category` cannot fall
+/// through both controllers). `category` is not required; if present it must
+/// be `streaming`, otherwise the resource is foreign. An empty owned set or a
+/// non-owned type is false — foreign resources are never touched.
 pub fn should_reconcile(
     category: Option<&str>,
     resource_type: &str,
     owned: &BTreeSet<String>,
 ) -> bool {
-    category == Some(STREAMING_CATEGORY) && owned.contains(resource_type)
+    owned.contains(resource_type) && category.is_none_or(|c| c == STREAMING_CATEGORY)
 }
 
 /// Convenience wrapper applying [`should_reconcile`] to a `DataResource`.
@@ -87,13 +88,18 @@ mod tests {
     }
 
     #[test]
+    fn should_reconcile_true_when_category_unset() {
+        // regression: F1 — unset category must not fall through both controllers
+        assert!(should_reconcile(None, "valkey-stream", &owned()));
+    }
+
+    #[test]
     fn should_reconcile_false_for_other_category_type_or_empty_set() {
         assert!(!should_reconcile(
             Some("database"),
             "valkey-stream",
             &owned()
         ));
-        assert!(!should_reconcile(None, "valkey-stream", &owned()));
         assert!(!should_reconcile(Some("streaming"), "postgres", &owned()));
         assert!(!should_reconcile(
             Some("streaming"),
