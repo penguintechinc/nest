@@ -32,6 +32,10 @@ allow = [
     # (kube-runtime -> hashbrown -> foldhash) added in Task 3 — flagging
     # here per policy rather than widening silently.
     "Zlib",
+    # Permissive data license for the Mozilla root-CA bundle crate
+    # `webpki-roots`, pulled in by `ureq` (nest-gating `posthog-client`,
+    # enabled by svc-streaming in Task 5) — flagged per policy.
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.8
 
