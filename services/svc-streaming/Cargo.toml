@@ -13,8 +13,21 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 kube = { workspace = true }
 k8s-openapi = { workspace = true }
+nest-gating = { path = "../../crates/nest-gating", version = "0.1.0" }
+# Direct CSPRNG primitive (not the `rand` crate) so password generation can
+# fail closed (`Result`) on an OS RNG error instead of `rand`'s infallible
+# `Rng` trait methods, which panic internally rather than returning `Err`.
+getrandom = "0.4.3"
 
 [dev-dependencies]
 # serde_yaml is deprecated/archived upstream; serde_yaml_ng is the
 # community-maintained drop-in fork — test-only (YAML fixture parsing).
 serde_yaml_ng = "0.10.0"
+tokio = { workspace = true }
+# Fake FlagProvider/TierProvider impls in gate.rs/reconcile.rs tests return
+# anyhow::Result, matching nest_gating's trait signatures — test-only.
+anyhow = { workspace = true }
+# Mock kube::Client (service_fn over Request<Body>) so KubeStore's real
+# request paths are exercised without a cluster — test-only.
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+http = "1.5.0"
