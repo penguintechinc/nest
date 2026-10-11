@@ -165,8 +165,8 @@ test-coverage: ## Testing - Generate coverage reports
 # cluster/collector (main entrypoint, Lease I/O, OTLP init); they are covered by
 # the kind-cluster integration tests tracked in issue #41, not by unit tests.
 RUST_COV_IGNORE := src/(main|lease_io|otlp)\.rs
-test-coverage-rust: ## Testing - svc-streaming unit coverage (>=90%, I/O files ignored, see #41)
-	@cargo llvm-cov -p svc-streaming --ignore-filename-regex '$(RUST_COV_IGNORE)' --fail-under-lines 90
+test-coverage-rust: ## Testing - Rust workspace unit coverage (>=90%, I/O files ignored, see #41)
+	@cargo llvm-cov --workspace --ignore-filename-regex '$(RUST_COV_IGNORE)' --fail-under-lines 90
 
 # Build Commands
 build: ## Build - Build all applications
