@@ -63,10 +63,13 @@ impl ChildKind {
     }
 }
 
-/// Chooses the apply mode for an object fetched from the cluster: an existing
-/// object whose `managedFields` has no entry for [`FIELD_MANAGER`] was created
-/// by someone else (Go) and must be adopted; an absent object or one we already
-/// manage applies normally.
+/// Chooses the apply mode for an object fetched from the cluster. We own an
+/// object only when `managedFields` has an `operation: Apply` entry for
+/// [`FIELD_MANAGER`]. An entry of ours with operation `Update`/`Create` (left by
+/// our JSON patch in `strip_owner_refs` or a create POST on a Go-created
+/// object) does NOT count: the Go-owned fields are still unclaimed, so it must
+/// be adopted (forced) or a non-forced apply would conflict forever. An absent
+/// object applies normally.
 pub fn mode_for(existing: Option<&ObjectMeta>) -> ApplyMode {
     match existing {
         None => ApplyMode::Normal,
@@ -76,7 +79,10 @@ pub fn mode_for(existing: Option<&ObjectMeta>) -> ApplyMode {
                 .as_deref()
                 .unwrap_or_default()
                 .iter()
-                .any(|e| e.manager.as_deref() == Some(FIELD_MANAGER));
+                .any(|e| {
+                    e.manager.as_deref() == Some(FIELD_MANAGER)
+                        && e.operation.as_deref() == Some("Apply")
+                });
             if ours {
                 ApplyMode::Normal
             } else {
@@ -214,7 +220,8 @@ fn api_code(e: &kube::Error) -> Option<u16> {
     }
 }
 
-/// Maps 404 to `None`, other errors to [`Error::Kube`].
+/// Converts a `get_opt` result (404 is already `Ok(None)` there) into the
+/// crate `Result`, mapping any error to [`Error::Kube`].
 fn opt<T>(r: std::result::Result<Option<T>, kube::Error>) -> Result<Option<T>> {
     r.map_err(Error::from)
 }
@@ -732,19 +739,27 @@ pub(crate) mod testing {
         st: Arc<Mutex<State>>,
     }
 
-    /// Adds our manager entry to `meta.managedFields` (what a real apply does).
-    fn stamp(meta: &mut ObjectMeta) {
-        let mf = meta.managed_fields.get_or_insert_with(Vec::new);
-        if !mf
-            .iter()
-            .any(|e| e.manager.as_deref() == Some(FIELD_MANAGER))
-        {
-            mf.push(ManagedFieldsEntry {
+    /// True when `meta.managedFields` has an entry for `manager` with `operation`.
+    fn has_entry(meta: &ObjectMeta, manager: &str, operation: &str) -> bool {
+        meta.managed_fields.iter().flatten().any(|e| {
+            e.manager.as_deref() == Some(manager) && e.operation.as_deref() == Some(operation)
+        })
+    }
+
+    /// Records a `managedFields` entry for our manager with `operation` unless
+    /// one exists (what the apiserver does: `Apply` for SSA, `Update` for a
+    /// patch/create carrying `fieldManager`).
+    fn stamp(meta: &mut ObjectMeta, operation: &str) {
+        if has_entry(meta, FIELD_MANAGER, operation) {
+            return;
+        }
+        meta.managed_fields
+            .get_or_insert_with(Vec::new)
+            .push(ManagedFieldsEntry {
                 manager: Some(FIELD_MANAGER.to_string()),
-                operation: Some("Apply".to_string()),
+                operation: Some(operation.to_string()),
                 ..ManagedFieldsEntry::default()
             });
-        }
     }
 
     impl FakeStore {
@@ -889,7 +904,10 @@ pub(crate) mod testing {
         let k = key(meta(&mut obj));
         if mode == ApplyMode::Normal {
             if let Some(existing) = map.get_mut(&k) {
-                if mode_for(Some(meta(existing))) == ApplyMode::Adopt {
+                // Decided straight from managedFields, independent of `mode_for`,
+                // so tests of `mode_for` are not circular: only an `Apply` entry
+                // of ours means the fields are ours.
+                if !has_entry(meta(existing), FIELD_MANAGER, "Apply") {
                     return Err(Error::SsaConflict {
                         kind: kind.to_string(),
                         name: k.1,
@@ -905,7 +923,7 @@ pub(crate) mod testing {
             mf.extend(m.managed_fields.take().unwrap_or_default());
             m.managed_fields = Some(mf);
         }
-        stamp(meta(&mut obj));
+        stamp(meta(&mut obj), "Apply");
         map.insert(k, obj);
         Ok(())
     }
@@ -1015,15 +1033,32 @@ pub(crate) mod testing {
             name: &str,
             owner_uid: &str,
         ) -> Result<()> {
-            let mut st = self.enter("strip_owner_refs", ns, name, None, true)?;
+            let mut st = self.enter("strip_owner_refs", ns, name, None, false)?;
             let k = (ns.to_string(), name.to_string());
             let meta = match kind {
                 ChildKind::Pvc => st.pvcs.get_mut(&k).map(|o| &mut o.metadata),
                 ChildKind::Secret => st.secrets.get_mut(&k).map(|o| &mut o.metadata),
             };
-            if let Some(refs) = meta.and_then(|m| m.owner_references.as_mut()) {
+            let Some(meta) = meta else {
+                return Ok(());
+            };
+            let before = meta.owner_references.as_ref().map_or(0, Vec::len);
+            if let Some(refs) = meta.owner_references.as_mut() {
                 refs.retain(|r| r.uid != owner_uid);
             }
+            if meta.owner_references.as_ref().map_or(0, Vec::len) == before {
+                // Like KubeStore: nothing to strip => no write.
+                return Ok(());
+            }
+            // The JSON patch carries fieldManager, so the apiserver records an
+            // `Update` entry for us -- which must NOT read as "we own it".
+            stamp(meta, "Update");
+            st.writes.push(Write {
+                kind: "strip_owner_refs",
+                ns: ns.into(),
+                name: name.into(),
+                mode: None,
+            });
             Ok(())
         }
 
@@ -1087,20 +1122,40 @@ mod tests {
     use super::testing::{FakeStore, MockApi};
     use super::*;
 
-    /// Metadata whose `managedFields` lists exactly `managers`.
-    fn meta_with_managers(managers: &[&str]) -> ObjectMeta {
+    /// Metadata whose `managedFields` lists exactly `(manager, operation)` entries.
+    fn meta_with_entries(entries: &[(&str, &str)]) -> ObjectMeta {
         ObjectMeta {
             managed_fields: Some(
-                managers
+                entries
                     .iter()
-                    .map(|m| ManagedFieldsEntry {
+                    .map(|(m, op)| ManagedFieldsEntry {
                         manager: Some((*m).to_string()),
+                        operation: Some((*op).to_string()),
                         ..ManagedFieldsEntry::default()
                     })
                     .collect(),
             ),
             ..ObjectMeta::default()
         }
+    }
+
+    /// Metadata whose managers are listed by name: ours as `Apply`, others as
+    /// `Update` (how Go's Create/Update shows up).
+    fn meta_with_managers(managers: &[&str]) -> ObjectMeta {
+        let entries: Vec<(&str, &str)> = managers
+            .iter()
+            .map(|m| {
+                (
+                    *m,
+                    if *m == FIELD_MANAGER {
+                        "Apply"
+                    } else {
+                        "Update"
+                    },
+                )
+            })
+            .collect();
+        meta_with_entries(&entries)
     }
 
     /// Metadata carrying exactly `pairs` as labels.
@@ -1162,6 +1217,20 @@ mod tests {
         assert!(matches!(mode_for(Some(&ours)), ApplyMode::Normal));
         let both = meta_with_managers(&["manager", "nest-svc-storage"]);
         assert!(matches!(mode_for(Some(&both)), ApplyMode::Normal));
+        // Regression (adoption livelock): our manager with operation Update/Create
+        // (left by our JSON patch / create POST on a Go-created object) is NOT
+        // ownership -- it must still Adopt so the forced apply proceeds.
+        for op in ["Update", "Create"] {
+            let ours_but_update = meta_with_entries(&[("nest-svc-storage", op)]);
+            assert!(matches!(mode_for(Some(&ours_but_update)), ApplyMode::Adopt));
+            let go_plus = meta_with_entries(&[("manager", "Update"), ("nest-svc-storage", op)]);
+            assert!(matches!(mode_for(Some(&go_plus)), ApplyMode::Adopt));
+        }
+        let applied = meta_with_entries(&[
+            ("nest-svc-storage", "Update"),
+            ("nest-svc-storage", "Apply"),
+        ]);
+        assert!(matches!(mode_for(Some(&applied)), ApplyMode::Normal));
         // No managedFields at all => no entry for us => adopt.
         assert!(matches!(
             mode_for(Some(&ObjectMeta::default())),
@@ -1771,5 +1840,50 @@ mod tests {
         assert_eq!(refs[0].uid, "u-2");
         assert_eq!(ChildKind::Pvc.as_str(), "PersistentVolumeClaim");
         assert_eq!(ChildKind::Secret.as_str(), "Secret");
+        // The strip is a write; a repeat (owner already gone) is a no-op, no write.
+        assert_eq!(fake.writes().len(), 1);
+        fake.strip_owner_refs(ChildKind::Pvc, "ns", "p1", "u-1")
+            .await
+            .unwrap();
+        fake.strip_owner_refs(ChildKind::Secret, "ns", "missing", "u-1")
+            .await
+            .unwrap();
+        assert_eq!(fake.writes().len(), 1);
+    }
+
+    /// Regression (adoption livelock): after our JSON patch strips owner refs
+    /// from a Go-created object, the apiserver records an `Update` entry for
+    /// our manager. `mode_for` must still say Adopt, and the (independent) fake
+    /// SSA decision must agree that a non-forced apply would conflict.
+    #[tokio::test]
+    async fn strip_then_apply_still_adopts_go_created_object() {
+        let fake = FakeStore::new();
+        let mut p = pvc();
+        p.metadata.managed_fields = meta_with_managers(&["manager"]).managed_fields;
+        p.metadata.owner_references = Some(vec![OwnerReference {
+            uid: "u-1".into(),
+            ..OwnerReference::default()
+        }]);
+        fake.seed_pvc(p);
+        fake.strip_owner_refs(ChildKind::Pvc, "ns", "p1", "u-1")
+            .await
+            .unwrap();
+        let existing = fake.get_pvc("ns", "p1").await.unwrap().unwrap();
+        assert!(existing
+            .metadata
+            .managed_fields
+            .iter()
+            .flatten()
+            .any(|e| e.manager.as_deref() == Some(FIELD_MANAGER)
+                && e.operation.as_deref() == Some("Update")));
+        assert_eq!(mode_for(Some(&existing.metadata)), ApplyMode::Adopt);
+        assert!(matches!(
+            fake.apply_pvc(&pvc(), ApplyMode::Normal).await,
+            Err(Error::SsaConflict { .. })
+        ));
+        fake.apply_pvc(&pvc(), ApplyMode::Adopt).await.unwrap();
+        let after = fake.get_pvc("ns", "p1").await.unwrap().unwrap();
+        assert_eq!(mode_for(Some(&after.metadata)), ApplyMode::Normal);
+        fake.apply_pvc(&pvc(), ApplyMode::Normal).await.unwrap();
     }
 }
