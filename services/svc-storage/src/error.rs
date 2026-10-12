@@ -52,6 +52,18 @@ pub enum Error {
     /// The tenant namespace is not ready yet (transient).
     #[error("namespace not ready: {0}")]
     NamespaceNotReady(String),
+    /// The tenant namespace already exists but is not a Nest-managed namespace
+    /// for this tenant (hijack attempt or unlabelled admin namespace);
+    /// nothing was applied.
+    #[error("namespace not owned by tenant: {0}")]
+    NamespaceNotOwned(String),
+    /// Default-deny network isolation could not be applied, so nothing may be
+    /// provisioned into the namespace (transient; fail closed).
+    #[error("network isolation unavailable: {0}")]
+    NetworkIsolationUnavailable(String),
+    /// The tenant's quota cannot be verified (no `Tenant` CR); fail closed.
+    #[error("cannot verify quota: {0}")]
+    QuotaUnverifiable(String),
     /// A quota would be exceeded.
     #[error("quota exceeded: {0}")]
     QuotaExceeded(String),
@@ -75,6 +87,7 @@ impl Error {
                 | Error::StorageClassNotFound(_)
                 | Error::EncryptionNotConfigured { .. }
                 | Error::QuotaExceeded(_)
+                | Error::NamespaceNotOwned(_)
         )
     }
 
@@ -93,6 +106,9 @@ impl Error {
             Error::StorageClassNotFound(_) => "StorageClassNotFound",
             Error::EncryptionNotConfigured { .. } => "EncryptionNotConfigured",
             Error::NamespaceNotReady(_) => "NamespaceNotReady",
+            Error::NamespaceNotOwned(_) => "NamespaceNotOwned",
+            Error::NetworkIsolationUnavailable(_) => "NetworkIsolationUnavailable",
+            Error::QuotaUnverifiable(_) => "QuotaUnverifiable",
             Error::QuotaExceeded(_) => "QuotaExceeded",
             Error::Finalizer(_) => "FinalizerError",
             Error::Other(_) => "Other",
@@ -160,6 +176,21 @@ mod tests {
                 false,
             ),
             (Error::QuotaExceeded("q".into()), "QuotaExceeded", true),
+            (
+                Error::NamespaceNotOwned("n".into()),
+                "NamespaceNotOwned",
+                true,
+            ),
+            (
+                Error::NetworkIsolationUnavailable("n".into()),
+                "NetworkIsolationUnavailable",
+                false,
+            ),
+            (
+                Error::QuotaUnverifiable("t".into()),
+                "QuotaUnverifiable",
+                false,
+            ),
             (Error::Finalizer("boom".into()), "FinalizerError", false),
             (Error::Other("o".into()), "Other", false),
         ]
@@ -168,7 +199,7 @@ mod tests {
     #[test]
     fn reason_and_permanence_table_covers_every_variant() {
         let table = all_variants();
-        assert_eq!(table.len(), 15);
+        assert_eq!(table.len(), 18);
         for (e, reason, permanent) in &table {
             assert_eq!(e.reason(), *reason, "reason for {e}");
             assert_eq!(e.is_permanent(), *permanent, "permanence for {e}");
@@ -194,6 +225,7 @@ mod tests {
                 kms_id: "k".into(),
             },
             Error::QuotaExceeded("q".into()),
+            Error::NamespaceNotOwned("n".into()),
         ];
         for e in &perm {
             assert!(e.is_permanent(), "{e} should be permanent");
@@ -208,6 +240,8 @@ mod tests {
             },
             Error::Finalizer("boom".into()),
             Error::Other("o".into()),
+            Error::NetworkIsolationUnavailable("n".into()),
+            Error::QuotaUnverifiable("t".into()),
         ];
         for e in &transient {
             assert!(!e.is_permanent(), "{e} should be transient");

@@ -1,6 +1,8 @@
 //! Tenant-namespace guard for `svc-storage`: ensures the tenant namespace
 //! exists with the PSA-restricted baseline and a default-deny
-//! `CiliumNetworkPolicy`, and enforces the Tenant quota gate.
+//! `CiliumNetworkPolicy`, and enforces the Tenant quota gate. Fail-closed:
+//! foreign namespaces are never touched, and nothing is provisioned without
+//! network isolation or a verifiable quota.
 //!
 //! The Go controller skips Rust-owned types, so a tenant whose only
 //! DataResources are Rust-owned would otherwise never get a namespace. Every
@@ -18,10 +20,10 @@ use kube::api::DynamicObject;
 use kube::core::TypeMeta;
 use serde_json::json;
 
-use crate::config::{is_dns1123_label, RgwConfig};
+use crate::config::{is_dns1123_label, Config, RgwConfig};
 use crate::crd::DataResource;
 use crate::error::{Error, Result};
-use crate::store::Store;
+use crate::store::{Store, TenantQuota};
 
 /// Label marking a namespace/policy as managed by Nest.
 const LABEL_MANAGED: &str = "nest.penguintech.io/managed";
@@ -33,26 +35,51 @@ const LABEL_TYPE: &str = "nest.penguintech.io/type";
 const POLICY_NAME: &str = "nest-default-deny";
 /// Pod Security Admission level applied (enforce/audit/warn) to tenant namespaces.
 const PSA_LEVEL: &str = "restricted";
-/// Namespaces a tenant ID may never name: applying the baseline to them would
-/// lock down or label cluster/infra namespaces. `kube-*` is rejected by prefix.
-const RESERVED: [&str; 3] = ["default", "nest-controller", "rook-ceph"];
+/// Namespaces a tenant ID may never name, regardless of dynamic config:
+/// applying the baseline to them would lock down or label cluster/infra
+/// namespaces. `kube-*` is rejected by prefix. This is defence in depth; the
+/// positive ownership proof in [`ensure_tenant`] is the real gate.
+const RESERVED: [&str; 5] = ["default", "nest", "nest-controller", "rook-ceph", "system"];
+
+/// Namespaces that must never be treated as a tenant namespace: the static
+/// [`RESERVED`] set plus this deployment's lease and RGW namespaces.
+pub fn reserved_namespaces(cfg: &Config) -> Vec<String> {
+    let mut v: Vec<String> = RESERVED.iter().map(|s| s.to_string()).collect();
+    v.push(cfg.lease_namespace.clone());
+    v.push(cfg.rgw.namespace.clone());
+    v
+}
 
 /// Rejects tenant IDs that are not a DNS-1123 label or that name a
-/// cluster/infra namespace. The tenant ID becomes a namespace name that we
-/// label and network-isolate, so a hostile `spec.tenant` such as `kube-system`
-/// must never reach the apiserver. Permanent: the spec must change.
-fn validate_tenant(tenant: &str) -> Result<()> {
+/// cluster/infra namespace (static or `reserved`). The tenant ID becomes a
+/// namespace name that we label and network-isolate, so a hostile `spec.tenant`
+/// such as `kube-system` must never reach the apiserver. Permanent.
+fn validate_tenant(tenant: &str, reserved: &[String]) -> Result<()> {
     if !is_dns1123_label(tenant) {
         return Err(Error::InvalidSpec(format!(
             "tenant {tenant:?} is not a valid namespace name (DNS-1123 label)"
         )));
     }
-    if tenant.starts_with("kube-") || RESERVED.contains(&tenant) {
+    if tenant.starts_with("kube-")
+        || RESERVED.contains(&tenant)
+        || reserved.iter().any(|r| r == tenant)
+    {
         return Err(Error::InvalidSpec(format!(
             "tenant {tenant:?} names a reserved namespace"
         )));
     }
     Ok(())
+}
+
+/// True only when `ns` carries proof it is the Nest-managed namespace of
+/// `tenant`: `managed=="true"` AND the tenant label equals `tenant`. The Go
+/// controller stamps exactly these labels on namespaces it creates.
+fn owned_by_tenant(ns: &Namespace, tenant: &str) -> bool {
+    let Some(l) = ns.metadata.labels.as_ref() else {
+        return false;
+    };
+    l.get(LABEL_MANAGED).map(String::as_str) == Some("true")
+        && l.get(LABEL_TENANT).map(String::as_str) == Some(tenant)
 }
 
 /// Builds the tenant namespace: Nest managed/tenant labels (so cross-namespace
@@ -138,16 +165,34 @@ pub fn build_default_deny(ns: &str) -> DynamicObject {
 }
 
 /// Ensures tenant namespace `tenant` exists with the baseline, converging
-/// idempotently: validates the ID, refuses a Terminating namespace
-/// ([`Error::NamespaceNotReady`], transient), then Server-Side-Applies the
-/// Namespace (labels + PSA) and the default-deny policy under
-/// [`crate::store::TENANT_BOOTSTRAP_FIELD_MANAGER`]. The namespace apply is fatal on failure
-/// (including [`Error::SsaConflict`] when another manager owns a conflicting
-/// label, which is never forced); the policy apply is logged, not fatal, for
-/// Go parity (e.g. clusters without the Cilium CRD).
-pub async fn ensure_tenant<S: Store>(tenant: &str, store: &S) -> Result<()> {
-    validate_tenant(tenant)?;
+/// idempotently. Fails closed at every step:
+/// 1. the ID must be a valid, non-reserved namespace name;
+/// 2. an EXISTING namespace must prove it is this tenant's Nest-managed
+///    namespace (`managed=true` + `tenant=<tenant>`), else
+///    [`Error::NamespaceNotOwned`] (permanent) and NOTHING is applied — this
+///    blocks a hostile `spec.tenant=<victim ns>` from locking down or
+///    relabelling a foreign namespace (non-forced SSA alone cannot, since
+///    unset/equal fields adopt silently);
+/// 3. a Terminating namespace is [`Error::NamespaceNotReady`] (transient);
+/// 4. the Namespace (labels + PSA) is Server-Side-Applied under
+///    [`crate::store::TENANT_BOOTSTRAP_FIELD_MANAGER`], never forced (conflict
+///    => [`Error::SsaConflict`]);
+/// 5. the default-deny `CiliumNetworkPolicy` is applied; ANY failure (e.g. the
+///    Cilium CRD is absent) is [`Error::NetworkIsolationUnavailable`]
+///    (transient, requeue) so no data is provisioned without isolation.
+pub async fn ensure_tenant<S: Store>(tenant: &str, store: &S, reserved: &[String]) -> Result<()> {
+    validate_tenant(tenant, reserved)?;
     if let Some(existing) = store.get_namespace(tenant).await? {
+        if !owned_by_tenant(&existing, tenant) {
+            tracing::error!(
+                namespace = tenant,
+                "refusing to apply tenant baseline to a namespace not owned by this tenant"
+            );
+            return Err(Error::NamespaceNotOwned(format!(
+                "namespace {tenant} exists but is not a Nest-managed namespace for tenant \
+                 {tenant} (needs labels {LABEL_MANAGED}=true and {LABEL_TENANT}={tenant})"
+            )));
+        }
         let terminating = existing.metadata.deletion_timestamp.is_some()
             || existing.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Terminating");
         if terminating {
@@ -163,21 +208,29 @@ pub async fn ensure_tenant<S: Store>(tenant: &str, store: &S) -> Result<()> {
         .apply_tenant_network_policy(tenant, &build_default_deny(tenant))
         .await
     {
-        tracing::warn!(
+        tracing::error!(
             namespace = tenant,
             error = %e,
-            "failed to apply default-deny CiliumNetworkPolicy for tenant namespace; continuing"
+            "default-deny CiliumNetworkPolicy not applied; refusing to provision without network isolation"
         );
+        return Err(Error::NetworkIsolationUnavailable(format!(
+            "default-deny CiliumNetworkPolicy not applied in {tenant} (no network isolation): {e}"
+        )));
     }
     Ok(())
 }
 
-/// Blocks provisioning when the Tenant CR reports `QuotaExceeded=True`
-/// ([`Error::QuotaExceeded`], permanent). A lookup failure propagates.
-pub async fn check_quota<S: Store>(dr_ns: &str, tenant: &str, store: &S) -> Result<()> {
-    match store.tenant_quota_exceeded(dr_ns, tenant).await? {
-        Some(msg) => Err(Error::QuotaExceeded(msg)),
-        None => Ok(()),
+/// Quota gate, read from the tenant's OWN namespace. `QuotaExceeded=True` is
+/// [`Error::QuotaExceeded`] (permanent); a missing `Tenant` CR is
+/// [`Error::QuotaUnverifiable`] (transient, fail closed — never "not
+/// exceeded"); a lookup failure propagates.
+pub async fn check_quota<S: Store>(tenant: &str, store: &S) -> Result<()> {
+    match store.tenant_quota(tenant).await? {
+        TenantQuota::Exceeded(msg) => Err(Error::QuotaExceeded(msg)),
+        TenantQuota::Missing => Err(Error::QuotaUnverifiable(format!(
+            "no Tenant CR {tenant} in namespace {tenant}"
+        ))),
+        TenantQuota::Within => Ok(()),
     }
 }
 
@@ -236,10 +289,16 @@ mod tests {
             .count()
     }
 
+    fn res() -> Vec<String> {
+        vec!["nest-lease".into(), "rook-ceph".into()]
+    }
+
+    const OWN: [(&str, &str); 2] = [("nest.penguintech.io/managed", "true"), (L_TENANT, "t1")];
+
     #[tokio::test]
     async fn creates_missing_namespace_with_labels_psa_and_default_deny() {
         let s = FakeStore::new();
-        ensure_tenant("t1", &s).await.unwrap();
+        ensure_tenant("t1", &s, &res()).await.unwrap();
         let ns = s.namespace("t1").unwrap();
         let l = ns.metadata.labels.as_ref().unwrap();
         assert_eq!(l[L_TENANT], "t1");
@@ -257,7 +316,7 @@ mod tests {
     #[tokio::test]
     async fn every_write_is_ssa_under_the_dedicated_bootstrap_manager() {
         let s = FakeStore::new();
-        ensure_tenant("t1", &s).await.unwrap();
+        ensure_tenant("t1", &s, &res()).await.unwrap();
         let kinds: Vec<_> = s.writes().iter().map(|w| w.kind).collect();
         assert_eq!(
             kinds,
@@ -272,29 +331,139 @@ mod tests {
         assert_eq!(TENANT_BOOTSTRAP_FIELD_MANAGER, "nest-tenant-bootstrap");
     }
 
+    #[test]
+    fn apply_bodies_carry_no_server_managed_metadata() {
+        // A real apiserver rejects managedFields in an apply body; the fake
+        // enforces the same, and this pins the builders.
+        let ns = build_namespace("t1");
+        assert!(ns.metadata.managed_fields.is_none());
+        assert!(ns.metadata.resource_version.is_none());
+        let np = build_default_deny("t1");
+        assert!(np.metadata.managed_fields.is_none());
+        assert!(np.metadata.resource_version.is_none());
+    }
+
     #[tokio::test]
-    async fn existing_namespace_converges_idempotently_and_keeps_operator_labels() {
+    async fn owned_existing_namespace_converges_idempotently_and_keeps_operator_labels() {
+        let mut labels = OWN.to_vec();
+        labels.push(("team", "platform"));
+        let s = seeded("t1", Some("Active"), &labels);
+        ensure_tenant("t1", &s, &res()).await.unwrap();
+        let first = s.namespace("t1").unwrap();
+        ensure_tenant("t1", &s, &res()).await.unwrap();
+        let second = s.namespace("t1").unwrap();
+        let l = second.metadata.labels.as_ref().unwrap();
+        assert_eq!(l["team"], "platform", "operator label must survive");
+        assert_eq!(l["pod-security.kubernetes.io/enforce"], "restricted");
+        // Converged: a re-apply changes nothing observable.
+        assert_eq!(first, second);
+        // The fake only records one apply entry per manager; two applies must
+        // have been sent (both under the dedicated manager) for it to matter.
+        let apply_writes = s
+            .writes()
+            .iter()
+            .filter(|w| w.kind == "apply_tenant_namespace")
+            .count();
+        assert_eq!(apply_writes, 2);
+        assert_eq!(
+            manager_entries(&second.metadata, "nest-tenant-bootstrap"),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn hijack_unowned_existing_namespace_is_permanent_error_with_zero_applies() {
+        // spec.tenant=monitoring, namespace exists with no nest labels.
+        for victim in ["monitoring", "argocd", "cert-manager", "ingress-nginx"] {
+            let s = seeded(victim, Some("Active"), &[("team", "ops")]);
+            let e = ensure_tenant(victim, &s, &res()).await.unwrap_err();
+            assert!(matches!(e, Error::NamespaceNotOwned(_)), "{victim}: {e:?}");
+            assert!(e.is_permanent());
+            assert!(s.writes().is_empty(), "{victim}: {:?}", s.writes());
+            assert!(s.network_policy(victim, "nest-default-deny").is_none());
+            // The victim is byte-for-byte untouched.
+            let ns = s.namespace(victim).unwrap();
+            assert_eq!(ns.metadata.labels.as_ref().unwrap().len(), 1);
+            assert!(ns.metadata.managed_fields.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn namespace_without_any_labels_is_not_owned() {
+        let s = FakeStore::new();
+        s.seed_namespace(Namespace {
+            metadata: ObjectMeta {
+                name: Some("bare".into()),
+                ..ObjectMeta::default()
+            },
+            ..Namespace::default()
+        });
+        assert!(matches!(
+            ensure_tenant("bare", &s, &res()).await,
+            Err(Error::NamespaceNotOwned(_))
+        ));
+        assert!(s.writes().is_empty());
+    }
+
+    #[tokio::test]
+    async fn namespace_owned_by_a_different_tenant_is_permanent_error() {
+        // Labelled managed=true but for tenant "other": spec.tenant=t1 must not adopt it.
         let s = seeded(
             "t1",
             Some("Active"),
-            &[("team", "platform"), (L_TENANT, "t1")],
+            &[("nest.penguintech.io/managed", "true"), (L_TENANT, "other")],
         );
-        ensure_tenant("t1", &s).await.unwrap();
-        ensure_tenant("t1", &s).await.unwrap();
+        let e = ensure_tenant("t1", &s, &res()).await.unwrap_err();
+        assert!(matches!(e, Error::NamespaceNotOwned(_)), "{e:?}");
+        assert!(e.is_permanent());
+        assert!(s.writes().is_empty());
+        // Tenant label alone (no managed=true) is also insufficient.
+        let s = seeded("t1", Some("Active"), &[(L_TENANT, "t1")]);
+        assert!(matches!(
+            ensure_tenant("t1", &s, &res()).await,
+            Err(Error::NamespaceNotOwned(_))
+        ));
+        // managed=false is insufficient.
+        let s = seeded(
+            "t1",
+            Some("Active"),
+            &[("nest.penguintech.io/managed", "false"), (L_TENANT, "t1")],
+        );
+        assert!(matches!(
+            ensure_tenant("t1", &s, &res()).await,
+            Err(Error::NamespaceNotOwned(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn conflicting_psa_label_set_by_another_manager_is_ssa_conflict_not_overwrite() {
+        let mut labels = OWN.to_vec();
+        labels.push(("pod-security.kubernetes.io/enforce", "privileged"));
+        let s = seeded("t1", Some("Active"), &labels);
+        let e = ensure_tenant("t1", &s, &res()).await.unwrap_err();
+        assert!(matches!(e, Error::SsaConflict { .. }), "{e:?}");
+        assert!(!e.is_permanent());
+        // Not overwritten, policy not applied.
         let ns = s.namespace("t1").unwrap();
-        let l = ns.metadata.labels.as_ref().unwrap();
-        assert_eq!(l["team"], "platform", "operator label must survive");
-        assert_eq!(l["pod-security.kubernetes.io/enforce"], "restricted");
-        // Re-applying never duplicates the manager entry.
-        assert_eq!(manager_entries(&ns.metadata, "nest-tenant-bootstrap"), 1);
-        let np = s.network_policy("t1", "nest-default-deny").unwrap();
-        assert_eq!(manager_entries(&np.metadata, "nest-tenant-bootstrap"), 1);
+        assert_eq!(
+            ns.metadata.labels.as_ref().unwrap()["pod-security.kubernetes.io/enforce"],
+            "privileged"
+        );
+        assert!(s.network_policy("t1", "nest-default-deny").is_none());
+    }
+
+    #[tokio::test]
+    async fn our_own_previously_applied_labels_never_conflict_with_ourselves() {
+        let s = FakeStore::new();
+        ensure_tenant("t1", &s, &res()).await.unwrap();
+        // Same manager re-applies even if a value was drifted by hand later.
+        ensure_tenant("t1", &s, &res()).await.unwrap();
     }
 
     #[tokio::test]
     async fn terminating_namespace_is_namespace_not_ready_and_writes_nothing() {
-        let s = seeded("t1", Some("Terminating"), &[]);
-        let e = ensure_tenant("t1", &s).await.unwrap_err();
+        let s = seeded("t1", Some("Terminating"), &OWN);
+        let e = ensure_tenant("t1", &s, &res()).await.unwrap_err();
         assert!(matches!(e, Error::NamespaceNotReady(_)), "{e:?}");
         assert!(!e.is_permanent());
         assert!(s.writes().is_empty());
@@ -306,6 +475,11 @@ mod tests {
         s.seed_namespace(Namespace {
             metadata: ObjectMeta {
                 name: Some("t1".into()),
+                labels: Some(
+                    OWN.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                ),
                 deletion_timestamp: Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
                     k8s_openapi::jiff::Timestamp::UNIX_EPOCH,
                 )),
@@ -314,18 +488,33 @@ mod tests {
             ..Namespace::default()
         });
         assert!(matches!(
-            ensure_tenant("t1", &s).await,
+            ensure_tenant("t1", &s, &res()).await,
             Err(Error::NamespaceNotReady(_))
         ));
     }
 
     #[tokio::test]
-    async fn network_policy_failure_is_not_fatal() {
-        let s = FakeStore::new();
-        s.fail_next_on("apply_tenant_network_policy", Error::Other("boom".into()));
-        ensure_tenant("t1", &s).await.unwrap();
-        assert!(s.namespace("t1").is_some());
-        assert!(s.network_policy("t1", "nest-default-deny").is_none());
+    async fn network_policy_failure_fails_closed_with_network_isolation_unavailable() {
+        for err in [
+            Error::Other("boom".into()),
+            // CRD absent (404): loud error, never a silent Ok.
+            Error::Kube(kube::Error::Api(
+                kube::core::Status::failure(
+                    "the server could not find the requested resource",
+                    "NotFound",
+                )
+                .with_code(404)
+                .boxed(),
+            )),
+        ] {
+            let s = FakeStore::new();
+            s.fail_next_on("apply_tenant_network_policy", err);
+            let e = ensure_tenant("t1", &s, &res()).await.unwrap_err();
+            assert!(matches!(e, Error::NetworkIsolationUnavailable(_)), "{e:?}");
+            assert!(!e.is_permanent(), "must requeue");
+            assert!(e.to_string().contains("no network isolation"));
+            assert!(s.network_policy("t1", "nest-default-deny").is_none());
+        }
     }
 
     #[tokio::test]
@@ -339,7 +528,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            ensure_tenant("t1", &s).await,
+            ensure_tenant("t1", &s, &res()).await,
             Err(Error::SsaConflict { .. })
         ));
         assert!(s.network_policy("t1", "nest-default-deny").is_none());
@@ -349,7 +538,7 @@ mod tests {
     async fn get_namespace_failure_propagates() {
         let s = FakeStore::new();
         s.fail_next_on("get_namespace", Error::Other("api down".into()));
-        assert!(ensure_tenant("t1", &s).await.is_err());
+        assert!(ensure_tenant("t1", &s, &res()).await.is_err());
         assert!(s.writes().is_empty());
     }
 
@@ -360,8 +549,12 @@ mod tests {
             "kube-public",
             "kube-node-lease",
             "default",
+            "nest",
             "nest-controller",
             "rook-ceph",
+            "system",
+            // dynamic: from `res()` (lease namespace)
+            "nest-lease",
             "",
             "Has_Upper",
             "-lead",
@@ -369,31 +562,87 @@ mod tests {
             &"a".repeat(64),
         ] {
             let s = FakeStore::new();
-            let e = ensure_tenant(bad, &s).await.unwrap_err();
+            let e = ensure_tenant(bad, &s, &res()).await.unwrap_err();
             assert!(matches!(e, Error::InvalidSpec(_)), "{bad}: {e:?}");
             assert!(e.is_permanent());
             assert!(s.writes().is_empty(), "{bad}");
         }
     }
 
+    #[test]
+    fn reserved_namespaces_include_configured_lease_and_rgw_namespaces() {
+        let cfg = Config {
+            owned_types: Default::default(),
+            rgw: RgwConfig {
+                store: "s".into(),
+                namespace: "ceph-custom".into(),
+                endpoint: "http://rgw".into(),
+            },
+            lease_namespace: "lease-ns".into(),
+            provider_timeout: std::time::Duration::from_secs(1),
+            provision_timeout: std::time::Duration::from_secs(1),
+        };
+        let r = reserved_namespaces(&cfg);
+        for want in ["lease-ns", "ceph-custom", "system", "nest", "default"] {
+            assert!(r.iter().any(|x| x == want), "{want} missing from {r:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dynamic_reserved_namespaces_are_enforced() {
+        let s = FakeStore::new();
+        let r = vec!["ceph-custom".to_string(), "lease-ns".to_string()];
+        for bad in ["ceph-custom", "lease-ns"] {
+            assert!(matches!(
+                ensure_tenant(bad, &s, &r).await,
+                Err(Error::InvalidSpec(_))
+            ));
+        }
+        assert!(s.writes().is_empty());
+    }
+
     #[tokio::test]
     async fn quota_exceeded_condition_blocks() {
         let s = FakeStore::new();
-        s.set_quota_exceeded("tenant-a", "t1", "pods");
-        let e = check_quota("tenant-a", "t1", &s).await.unwrap_err();
+        s.set_quota_exceeded("t1", "pods");
+        let e = check_quota("t1", &s).await.unwrap_err();
         assert!(
             matches!(&e, Error::QuotaExceeded(m) if m == "pods"),
             "{e:?}"
         );
         assert!(e.is_permanent());
-        check_quota("tenant-a", "t2", &s).await.unwrap();
+        s.seed_tenant_within_quota("t2");
+        check_quota("t2", &s).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn missing_tenant_cr_fails_closed() {
+        // An absent Tenant CR is NOT "not exceeded".
+        let s = FakeStore::new();
+        let e = check_quota("ghost", &s).await.unwrap_err();
+        assert!(matches!(e, Error::QuotaUnverifiable(_)), "{e:?}");
+        assert!(!e.is_permanent(), "requeue until the Tenant CR exists");
+    }
+
+    #[tokio::test]
+    async fn quota_is_read_from_the_tenants_own_namespace_only() {
+        // The Tenant CR for t1 is exceeded; an attacker DataResource in some
+        // other namespace cannot redirect the lookup (no dr_ns parameter).
+        let s = FakeStore::new();
+        s.set_quota_exceeded("t1", "full");
+        assert!(check_quota("t1", &s).await.is_err());
+        assert!(matches!(
+            check_quota("t1-lookalike", &s).await,
+            Err(Error::QuotaUnverifiable(_))
+        ));
     }
 
     #[tokio::test]
     async fn quota_lookup_failure_propagates() {
         let s = FakeStore::new();
-        s.fail_next_on("tenant_quota_exceeded", Error::Other("x".into()));
-        assert!(check_quota("tenant-a", "t1", &s).await.is_err());
+        s.fail_next_on("tenant_quota", Error::Other("x".into()));
+        let e = check_quota("t1", &s).await.unwrap_err();
+        assert!(matches!(e, Error::Other(_)));
     }
 
     #[test]

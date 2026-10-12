@@ -39,6 +39,18 @@ pub const LABEL_DATARESOURCE: &str = "nest.penguintech.io/dataresource";
 /// Go-created children).
 pub const LABEL_DATARESOURCE_NS: &str = "nest.penguintech.io/dataresource-namespace";
 
+/// Quota state read from a tenant's own `Tenant` CR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TenantQuota {
+    /// No `Tenant` CR exists in the tenant's namespace: quota cannot be
+    /// verified, so callers must fail closed (never treat as "not exceeded").
+    Missing,
+    /// The `Tenant` CR exists and `QuotaExceeded` is not `True`.
+    Within,
+    /// The `Tenant` CR reports `QuotaExceeded=True` with this message.
+    Exceeded(String),
+}
+
 /// How an apply treats field-manager conflicts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyMode {
@@ -186,14 +198,10 @@ pub trait Store: Send + Sync {
         name: &str,
         owner_uid: &str,
     ) -> impl Future<Output = Result<()>> + Send;
-    /// Reads Tenant `tenant` in `dr_ns`: `Some(message)` when its
-    /// `QuotaExceeded` condition is `True`; `None` if not exceeded or the
-    /// Tenant is absent.
-    fn tenant_quota_exceeded(
-        &self,
-        dr_ns: &str,
-        tenant: &str,
-    ) -> impl Future<Output = Result<Option<String>>> + Send;
+    /// Reads Tenant CR `tenant` from the TENANT'S OWN namespace `tenant` (never
+    /// the attacker-chosen DataResource namespace). An absent CR is
+    /// [`TenantQuota::Missing`], not "within quota".
+    fn tenant_quota(&self, tenant: &str) -> impl Future<Output = Result<TenantQuota>> + Send;
     /// Merge-patches the `/status` subresource of a DataResource.
     fn patch_status(
         &self,
@@ -493,11 +501,11 @@ impl Store for KubeStore {
         }
     }
 
-    async fn tenant_quota_exceeded(&self, dr_ns: &str, tenant: &str) -> Result<Option<String>> {
+    async fn tenant_quota(&self, tenant: &str) -> Result<TenantQuota> {
         let api =
-            Api::<DynamicObject>::namespaced_with(self.client.clone(), dr_ns, &tenant_resource());
+            Api::<DynamicObject>::namespaced_with(self.client.clone(), tenant, &tenant_resource());
         let Some(obj) = opt(api.get_opt(tenant).await)? else {
-            return Ok(None);
+            return Ok(TenantQuota::Missing);
         };
         let exceeded = obj
             .data
@@ -515,7 +523,10 @@ impl Store for KubeStore {
                     .unwrap_or("quota exceeded")
                     .to_string()
             });
-        Ok(exceeded)
+        Ok(match exceeded {
+            Some(m) => TenantQuota::Exceeded(m),
+            None => TenantQuota::Within,
+        })
     }
 
     async fn patch_status(
@@ -754,7 +765,8 @@ pub(crate) mod testing {
         secrets: BTreeMap<(String, String), Secret>,
         classes: BTreeMap<String, StorageClass>,
         osus: BTreeMap<(String, String), DynamicObject>,
-        quota: BTreeMap<(String, String), String>,
+        quota: BTreeMap<String, Option<String>>,
+        bootstrap_labels: BTreeMap<String, std::collections::BTreeSet<String>>,
         statuses: BTreeMap<(String, String), DataResourceStatus>,
         annotations: BTreeMap<(String, String, String), String>,
         finalizers: BTreeMap<(String, String), Vec<String>>,
@@ -865,13 +877,18 @@ pub(crate) mod testing {
             self.st.lock().unwrap().osus.insert(k, o);
         }
 
-        /// Marks Tenant `tenant` in `dr_ns` quota-exceeded with `message`.
-        pub fn set_quota_exceeded(&self, dr_ns: &str, tenant: &str, message: &str) {
+        /// Marks Tenant `tenant` (in its own namespace) quota-exceeded with `message`.
+        pub fn set_quota_exceeded(&self, tenant: &str, message: &str) {
             self.st
                 .lock()
                 .unwrap()
                 .quota
-                .insert((dr_ns.into(), tenant.into()), message.into());
+                .insert(tenant.into(), Some(message.into()));
+        }
+
+        /// Seeds a Tenant CR for `tenant` that is within quota.
+        pub fn seed_tenant_within_quota(&self, tenant: &str) {
+            self.st.lock().unwrap().quota.insert(tenant.into(), None);
         }
 
         /// Last status patched onto `dr_ns/dr_name`.
@@ -994,16 +1011,37 @@ pub(crate) mod testing {
         async fn apply_tenant_namespace(&self, ns: &Namespace) -> Result<()> {
             let name = ns.metadata.name.clone().unwrap_or_default();
             let mut st = self.enter("apply_tenant_namespace", "", &name, None, true)?;
+            // The apiserver rejects an apply body that carries managedFields.
+            if ns.metadata.managed_fields.is_some() {
+                return Err(Error::Other(
+                    "apply body must not carry metadata.managedFields".into(),
+                ));
+            }
             let mut obj = ns.clone();
-            // A real SSA apply merges our labels onto the live object (operator
-            // labels survive) and keeps previously recorded managers.
+            let want = obj.metadata.labels.take().unwrap_or_default();
+            let mut labels = BTreeMap::new();
             if let Some(existing) = st.namespaces.get(&name) {
-                let mut labels = existing.metadata.labels.clone().unwrap_or_default();
-                labels.extend(obj.metadata.labels.take().unwrap_or_default());
-                obj.metadata.labels = Some(labels);
+                labels = existing.metadata.labels.clone().unwrap_or_default();
+                // Non-forced SSA: a label another manager set to a different
+                // value (one we never applied ourselves) is a conflict.
+                let mine = st.bootstrap_labels.get(&name).cloned().unwrap_or_default();
+                for (k, v) in &want {
+                    if labels.get(k).is_some_and(|cur| cur != v) && !mine.contains(k) {
+                        return Err(Error::SsaConflict {
+                            kind: "Namespace".into(),
+                            name: name.clone(),
+                        });
+                    }
+                }
                 obj.metadata.managed_fields = existing.metadata.managed_fields.clone();
                 obj.status = existing.status.clone();
             }
+            st.bootstrap_labels
+                .entry(name.clone())
+                .or_default()
+                .extend(want.keys().cloned());
+            labels.extend(want);
+            obj.metadata.labels = Some(labels);
             stamp_as(&mut obj.metadata, TENANT_BOOTSTRAP_FIELD_MANAGER, "Apply");
             st.namespaces.insert(name, obj);
             Ok(())
@@ -1129,9 +1167,13 @@ pub(crate) mod testing {
             Ok(())
         }
 
-        async fn tenant_quota_exceeded(&self, dr_ns: &str, tenant: &str) -> Result<Option<String>> {
-            let st = self.enter("tenant_quota_exceeded", dr_ns, tenant, None, false)?;
-            Ok(st.quota.get(&(dr_ns.into(), tenant.into())).cloned())
+        async fn tenant_quota(&self, tenant: &str) -> Result<TenantQuota> {
+            let st = self.enter("tenant_quota", tenant, tenant, None, false)?;
+            Ok(match st.quota.get(tenant) {
+                None => TenantQuota::Missing,
+                Some(None) => TenantQuota::Within,
+                Some(Some(m)) => TenantQuota::Exceeded(m.clone()),
+            })
         }
 
         async fn patch_status(
@@ -1750,11 +1792,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tenant_quota_reads_condition() {
+    async fn tenant_quota_reads_condition_from_the_tenants_own_namespace() {
         let api = MockApi::ok_all();
         api.script(
             "GET",
-            "/tenants/t-over",
+            "/namespaces/t-over/tenants/t-over",
             200,
             json!({"apiVersion":"nest.penguintech.io/v1","kind":"Tenant","metadata":{"name":"t-over"},
                 "status":{"conditions":[
@@ -1763,30 +1805,35 @@ mod tests {
         );
         api.script(
             "GET",
-            "/tenants/t-ok",
+            "/namespaces/t-ok/tenants/t-ok",
             200,
             json!({"apiVersion":"nest.penguintech.io/v1","kind":"Tenant","metadata":{"name":"t-ok"},
                 "status":{"conditions":[{"type":"QuotaExceeded","status":"False","message":"x"}]}}),
         );
         api.script(
             "GET",
-            "/tenants/t-none",
+            "/namespaces/t-none/tenants/t-none",
             404,
             MockApi::status_body(404, "NotFound"),
         );
         let store = KubeStore::new(api.client());
         assert_eq!(
-            store.tenant_quota_exceeded("ns", "t-over").await.unwrap(),
-            Some("at limit".to_string())
+            store.tenant_quota("t-over").await.unwrap(),
+            TenantQuota::Exceeded("at limit".to_string())
         );
         assert_eq!(
-            store.tenant_quota_exceeded("ns", "t-ok").await.unwrap(),
-            None
+            store.tenant_quota("t-ok").await.unwrap(),
+            TenantQuota::Within
         );
+        // Absent CR is Missing (callers fail closed), never Within.
         assert_eq!(
-            store.tenant_quota_exceeded("ns", "t-none").await.unwrap(),
-            None
+            store.tenant_quota("t-none").await.unwrap(),
+            TenantQuota::Missing
         );
+        // Every lookup targeted the tenant's own namespace, never a DR namespace.
+        for r in api.requests() {
+            assert!(r.path.contains("/namespaces/t-"), "{r:?}");
+        }
     }
 
     #[tokio::test]
@@ -1923,13 +1970,14 @@ mod tests {
         assert!(fake.get_storage_class("nope").await.unwrap().is_none());
         assert!(fake.get_secret("ns", "s1").await.unwrap().is_some());
 
-        fake.set_quota_exceeded("ns", "t", "full");
+        fake.set_quota_exceeded("t", "full");
         assert_eq!(
-            fake.tenant_quota_exceeded("ns", "t")
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("full")
+            fake.tenant_quota("t").await.unwrap(),
+            TenantQuota::Exceeded("full".into())
+        );
+        assert_eq!(
+            fake.tenant_quota("none").await.unwrap(),
+            TenantQuota::Missing
         );
         fake.patch_status("ns", "d1", &DataResourceStatus::default())
             .await
