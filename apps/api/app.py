@@ -1,17 +1,17 @@
 """Quart application factory and route registration."""
 
-import logging
 import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any, cast
 
+import structlog
+from obs.asgi import ROUTE_STATE_KEY, UNMATCHED_ROUTE
 from opentelemetry import trace
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from quart import Quart, Response, current_app, g, jsonify, request
 
-_api_logger = logging.getLogger("nest.api")
-_tracer = trace.get_tracer("nest-api")
+_api_logger = structlog.get_logger("nest.api")
 
 from adapters.limiter import RateLimiter
 from auth.authz import require_scope, tenant_path_guard
@@ -44,6 +44,7 @@ from handlers.import_handler import (
     snapshot_data_resource,
 )
 from store import MemoryStore, Store
+from telemetry import configure_telemetry
 
 from k8s.repository import CrdRepository
 
@@ -59,6 +60,12 @@ request_duration = Histogram(
     "Nest API request duration",
     ["method", "path"],
 )
+
+
+def _route_template() -> str:
+    """Return the matched route template (e.g. ``/api/v1/tenants/<tenant_id>``) or a constant."""
+    rule = request.url_rule
+    return rule.rule if rule is not None else UNMATCHED_ROUTE
 
 
 def create_app(
@@ -102,16 +109,14 @@ def create_app(
 
         _api_logger.debug(
             "request.start",
-            extra={
-                "method": request.method,
-                "path": request.path,
-                "request_id": g.request_id,
-            },
+            method=request.method,
+            route=_route_template(),
+            request_id=g.request_id,
         )
 
         principal = getattr(g, "principal", None)
         if principal is not None:
-            trace.get_current_span().set_attribute("tenant", principal.tenant)
+            trace.get_current_span().set_attribute("nest.tenant", principal.tenant)
 
     app.before_request(tenant_path_guard)
 
@@ -131,9 +136,18 @@ def create_app(
     async def after_request(response):
         """Record metrics and log request end."""
         method = request.method
-        path = request.path or "/"
+        path = _route_template()
         status = response.status_code or 200
         requests_total.labels(method=method, path=path, status=status).inc()
+
+        # Hand the template to the ASGI metrics layer and name the server span after it
+        # (never the raw path, which carries tenant ids).
+        cast(dict[str, Any], request.scope).setdefault("state", {})[ROUTE_STATE_KEY] = (
+            path
+        )
+        span = trace.get_current_span()
+        span.update_name(f"{method} {path}")
+        span.set_attribute("http.route", path)
 
         duration_ms = 0.0
         if hasattr(g, "start_time"):
@@ -143,11 +157,11 @@ def create_app(
 
         _api_logger.info(
             "request.end",
-            extra={
-                "status": status,
-                "duration_ms": duration_ms,
-                "request_id": getattr(g, "request_id", None),
-            },
+            method=method,
+            route=path,
+            status=status,
+            duration_ms=duration_ms,
+            request_id=getattr(g, "request_id", None),
         )
 
         return response
@@ -414,10 +428,8 @@ def create_app(
 
     if rp is None:
         rp = AsgiClaimsAdapter(HardenedRP.from_env())
-    build_asgi_stack(app, rp=rp, limiter=limiter, public_paths=PUBLIC_PATHS)
-
-    from telemetry import configure_telemetry
-
+    # OTel must exist before the stack is built: the stack wraps the app in the OTel layer.
     configure_telemetry(app)
+    build_asgi_stack(app, rp=rp, limiter=limiter, public_paths=PUBLIC_PATHS)
 
     return app

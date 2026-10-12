@@ -1,6 +1,6 @@
 """ASGI auth stack for the hub API: CORS preflight, penguin-aaa OIDC + tenant, claims bridge.
 
-Order, outermost to innermost: per-request state isolation -> OTel (Task 7 hook, none yet) ->
+Order, outermost to innermost: per-request state isolation -> OTel server span -> request metrics ->
 RateLimit (Task 9 hook) -> CORS preflight -> public-path bypass | OIDCAuthMiddleware ->
 TenantMiddleware -> Quart.
 """
@@ -15,6 +15,8 @@ from adapters.limiter import RateLimiter
 from auth.authz import Principal
 from auth.rp import IDP_OUTAGE
 from dto.problem import ProblemError
+from obs.asgi import RequestMetricsMiddleware
+from obs.otel import instrument_asgi
 from penguin_aaa.middleware.asgi import OIDCAuthMiddleware
 from penguin_aaa.middleware.tenant import TenantMiddleware
 from quart import Quart
@@ -223,5 +225,7 @@ def build_asgi_stack(
     )
     stack: ASGIApp = PublicPathBypass(quart_app, authed, public_paths)
     stack = CorsMiddleware(stack, cors_origins_from_env())
+    stack = RequestMetricsMiddleware(stack)
+    stack = cast(ASGIApp, instrument_asgi(stack))
     stack = RequestStateIsolation(stack)
     app.asgi_app = stack  # type: ignore[method-assign,assignment]  # documented Quart middleware hook
