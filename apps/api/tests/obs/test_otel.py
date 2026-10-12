@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -13,6 +14,11 @@ from obs import metrics, otel
 from obs.otel import configure_otel, traced
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace.export import (
+    BatchSpanProcessor,
+    SpanExporter,
+    SpanExportResult,
+)
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from tests.tokens import _mint_token
@@ -68,7 +74,7 @@ def _points(reader: InMemoryMetricReader, name: str) -> list[Any]:
 def test_three_signals_emitted(sinks: Sinks) -> None:
     """Metrics are real instruments (histogram + counter) and spans/logs reach the exporters."""
     metrics.record_request("GET", DR_TEMPLATE, 200, 0.012)
-    metrics.auth_denied("scope")
+    metrics.auth_denied("scope_denied")
     metrics.set_probe_gauge("k8s", 1)
     metrics.record_payload("request", 512)
     metrics.record_upstream("k8s", 0.05, True)
@@ -105,7 +111,7 @@ def test_three_signals_emitted(sinks: Sinks) -> None:
         r for r in sinks.logs.get_finished_logs() if r.log_record.body == "auth_denied"
     ]
     assert len(denied_logs) == 1
-    assert dict(denied_logs[0].log_record.attributes or {})["reason"] == "scope"
+    assert dict(denied_logs[0].log_record.attributes or {})["reason"] == "scope_denied"
 
 
 async def test_request_emits_span_and_log_without_pii(sinks: Sinks) -> None:
@@ -239,4 +245,214 @@ async def test_dead_exporter_never_fails_request(
         assert time.perf_counter() - start < 2.0
     finally:
         otel.shutdown(timeout_millis=500)
+        otel.reset()
+
+
+async def test_span_attributes_carry_route_template_not_raw_path_query_or_client_ip(
+    sinks: Sinks,
+) -> None:
+    """Spans never carry the raw path (tenant id), the query string or the client IP."""
+    client = create_app().test_client()
+    token = _mint_token("u", "t1", "free", ["*:read"])
+    secret_q = "filter=zzquery"
+    r = await client.get(
+        DR.format("t1"),
+        headers={"Authorization": f"Bearer {token}"},
+        query_string={"filter": "zzquery"},
+        scope_base={"client": ("203.0.113.9", 55555)},
+    )
+    assert r.status_code in (200, 404)
+    # also a rejected (401) request: never reaches Quart, must still be redacted
+    await client.get(
+        DR.format("t9"),
+        query_string={"x": "leak-me"},
+        scope_base={"client": ("203.0.113.9", 1)},
+    )
+
+    spans = sinks.spans.get_finished_spans()
+    assert len(spans) == 2
+    for span in spans:
+        attrs = dict(span.attributes or {})
+        blob = span.name + "".join(f"{k}={v}" for k, v in attrs.items())
+        for forbidden in (
+            "/tenants/t1",
+            "/tenants/t9",
+            secret_q,
+            "zzquery",
+            "leak-me",
+            "203.0.113.9",
+        ):
+            assert forbidden not in blob, (forbidden, blob)
+        assert attrs["http.target"] == attrs["http.route"]
+        assert not any(
+            k in attrs for k in ("net.peer.ip", "net.peer.port", "client.address")
+        )
+    authed = next(
+        s for s in spans if s.attributes and s.attributes.get("nest.tenant") == "t1"
+    )
+    assert dict(authed.attributes or {})["http.target"] == DR_TEMPLATE
+    assert dict(authed.attributes or {})["http.url"] == DR_TEMPLATE
+    assert authed.name == f"GET {DR_TEMPLATE}"
+
+
+async def test_method_label_is_bounded(sinks: Sinks) -> None:
+    """A client-chosen method collapses to OTHER in both OTel and Prometheus labels."""
+    client = create_app().test_client()
+    await client.open("/health", method="BREW")
+    await client.open("/health", method="GET")
+    methods = {
+        dict(p.attributes)["method"]
+        for p in _points(sinks.reader, "nest_hub_request_duration_seconds")
+    }
+    assert methods == {"GET", "OTHER"}
+    from prometheus_client import generate_latest
+
+    text = generate_latest().decode()
+    assert 'method="BREW"' not in text and 'method="OTHER"' in text
+    assert (
+        metrics.normalize_method("get") == "GET"
+        and metrics.normalize_method("x" * 500) == "OTHER"
+    )
+
+
+def test_metric_labels_are_bounded_enums(sinks: Sinks) -> None:
+    """auth_denied reason and upstream kind outside the allowed sets collapse to 'other'."""
+    metrics.auth_denied("attacker-" + "x" * 50)
+    metrics.record_upstream("https://evil/" + "y" * 50, 0.1, True)
+    reasons = {
+        dict(p.attributes)["reason"]
+        for p in _points(sinks.reader, "nest_hub_auth_denied_total")
+    }
+    kinds = {
+        dict(p.attributes)["kind"]
+        for p in _points(sinks.reader, "nest_hub_upstream_duration_seconds")
+    }
+    assert reasons == {"other"} and kinds == {"other"}
+
+
+def test_auth_denied_warn_log_is_rate_limited(
+    sinks: Sinks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A denial flood counts every request but logs only a burst at WARN; repeats drop to DEBUG."""
+    now = [1000.0]
+    monkeypatch.setattr(metrics.time, "monotonic", lambda: now[0])
+    metrics._state.deny_windows.clear()
+    for _ in range(50):
+        metrics.auth_denied("unauthenticated")
+    (point,) = _points(sinks.reader, "nest_hub_auth_denied_total")
+    assert point.value == 50  # metric is never sampled
+    levels = [r.log_record.severity_text for r in sinks.logs.get_finished_logs()]
+    assert levels.count("WARNING") == 10 and levels.count("DEBUG") == 40
+    now[0] += 61  # new window: warns again
+    metrics.auth_denied("unauthenticated")
+    levels = [r.log_record.severity_text for r in sinks.logs.get_finished_logs()]
+    assert levels.count("WARNING") == 11
+
+
+def test_stdlib_records_are_sanitized_before_otlp(sinks: Sinks) -> None:
+    """Third-party stdlib logs go through the penguin sanitizer; structlog events are not doubled."""
+    import structlog
+
+    logging.getLogger("penguin_aaa.thirdparty").warning(
+        "verify failed for bob@example.com with Bearer abc.def.ghi password=hunter2",
+        extra={"authorization": "Bearer zzz", "note": "ok"},
+    )
+    try:
+        raise ValueError("secret-in-exception-text")
+    except ValueError:
+        logging.getLogger("hypercorn.error").exception("boom")
+    structlog.get_logger().info("once-only", password="p")
+
+    logs = [r.log_record for r in sinks.logs.get_finished_logs()]
+    blob = "".join(r.to_json() for r in sinks.logs.get_finished_logs())
+    for leaked in (
+        "bob@example.com",
+        "abc.def.ghi",
+        "hunter2",
+        "zzz",
+        "secret-in-exception-text",
+    ):
+        assert leaked not in blob, leaked
+    assert any(r.body and "[REDACTED]" in str(r.body) for r in logs)
+    assert any(r.body and "ValueError" in str(r.body) for r in logs)
+    assert (
+        dict(next(r for r in logs if "verify failed" in str(r.body)).attributes or {})[
+            "note"
+        ]
+        == "ok"
+    )
+    assert [r.body for r in logs].count("once-only") == 1  # no stdlib double-emission
+    assert "p" not in [dict(r.attributes or {}).get("password") for r in logs]
+
+
+class _Blocked(SpanExporter):
+    """Exporter that blocks until released, to fill the batch queue deterministically."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.gate = threading.Event()
+        self.exported: list[str] = []
+
+    def export(self, spans):  # type: ignore[no-untyped-def]
+        self.gate.wait(5)
+        self.exported += [s.name for s in spans]
+        return SpanExportResult.SUCCESS
+
+    def shutdown(self) -> None:
+        self.gate.set()
+
+
+def test_batch_queue_is_bounded_and_drops_oldest() -> None:
+    """The SDK batch processor we rely on keeps the NEWEST items when its bounded queue is full."""
+    from opentelemetry.sdk.trace import TracerProvider
+
+    exporter = _Blocked()
+    provider = TracerProvider()
+    processor = BatchSpanProcessor(
+        exporter, max_queue_size=3, max_export_batch_size=1, schedule_delay_millis=10
+    )
+    provider.add_span_processor(processor)
+    tracer = provider.get_tracer("t")
+    with tracer.start_as_current_span("first"):
+        pass
+    time.sleep(0.2)  # worker takes "first" and blocks inside export()
+    for i in range(10):
+        with tracer.start_as_current_span(f"s{i}"):
+            pass
+    exporter.gate.set()
+    provider.force_flush()
+    provider.shutdown()
+    assert exporter.exported[0] == "first"
+    assert exporter.exported[1:] == [
+        "s7",
+        "s8",
+        "s9",
+    ]  # oldest (s0..s6) dropped, newest kept
+
+
+@pytest.mark.parametrize("protocol", ["grpc", "http/protobuf"])
+def test_shutdown_is_bounded_against_dead_collector(
+    monkeypatch: pytest.MonkeyPatch, protocol: str
+) -> None:
+    """regression: SDK shutdown against a dead OTLP collector blocked ~30s per provider."""
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:9")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", protocol)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "500")
+    monkeypatch.setenv("OTEL_METRIC_EXPORT_INTERVAL", "100")
+    monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", "50")
+    monkeypatch.setenv("OTEL_BLRP_SCHEDULE_DELAY", "50")
+    otel.reset()
+    handles = configure_otel()
+    try:
+        for _ in range(20):
+            metrics.record_request("GET", "/x", 200, 0.1)
+            with otel.get_tracer().start_as_current_span("s"):
+                pass
+            logging.getLogger("t").warning("w")
+        time.sleep(0.5)  # exporters are now mid-retry against the dead endpoint
+        start = time.perf_counter()
+        otel.shutdown(handles, timeout_millis=500)
+        assert time.perf_counter() - start < 1.5
+    finally:
         otel.reset()

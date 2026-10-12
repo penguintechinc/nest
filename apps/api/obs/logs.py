@@ -7,12 +7,15 @@ sinks. ``OtelLogSink`` is such a sink: it forwards the already-sanitized event t
 
 from __future__ import annotations
 
+import copy
 import logging
+import re
 import threading
 from typing import Any
 
 from opentelemetry._logs import SeverityNumber
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from penguintechinc_utils.logging import EMAIL_REGEX, sanitize_log_data
 
 _SEVERITY: dict[str, SeverityNumber] = {
     "debug": SeverityNumber.DEBUG,
@@ -38,6 +41,55 @@ _lock = threading.Lock()
 _provider: LoggerProvider | None = None
 _handler: LoggingHandler | None = None
 
+# Standard LogRecord attributes; anything else on a record came from ``extra=`` and is data.
+_STD_RECORD_ATTRS = frozenset(
+    logging.LogRecord("n", 0, "", 0, "", (), None).__dict__.keys()
+    | {"message", "asctime", "taskName"}
+)
+_REDACTED = "[REDACTED]"
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)\bbearer\s+[\w\-.~+/=]+"),
+    re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]*"),  # JWT
+    re.compile(
+        r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization|cookie)\b(\s*[=:]\s*)\S+"
+    ),
+)
+
+
+def _redact_text(text: str) -> str:
+    """Redact bearer tokens, JWTs, key=value secrets and email addresses in free text."""
+    text = _SECRET_PATTERNS[0].sub(_REDACTED, text)
+    text = _SECRET_PATTERNS[1].sub(_REDACTED, text)
+    text = _SECRET_PATTERNS[2].sub(
+        lambda m: f"{m.group(1)}{m.group(2)}{_REDACTED}", text
+    )
+    return EMAIL_REGEX.sub("[email]", text)
+
+
+class _SanitizingHandler(LoggingHandler):
+    """OTel logging handler that applies the penguin sanitizer to stdlib records first.
+
+    Third-party stdlib loggers (penguin_aaa, hypercorn, ...) bypass the structlog sanitizer, so
+    this handler sanitizes a *copy* of each record: message text is redacted, ``extra=`` fields
+    go through ``sanitize_log_data`` and exception tracebacks (which can embed secrets) are
+    reduced to the exception type name.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Sanitize a copy of ``record`` and hand it to the OTel handler."""
+        clean = copy.copy(record)
+        message = clean.getMessage()
+        if clean.exc_info and clean.exc_info[0] is not None:
+            message = f"{message} [exception: {clean.exc_info[0].__name__}]"
+        clean.msg, clean.args = _redact_text(message), ()
+        clean.exc_info, clean.exc_text, clean.stack_info = None, None, None
+        extras = {k: v for k, v in clean.__dict__.items() if k not in _STD_RECORD_ATTRS}
+        for key, value in sanitize_log_data(extras).items():
+            setattr(
+                clean, key, _redact_text(value) if isinstance(value, str) else value
+            )
+        super().emit(clean)
+
 
 def bind(logger_provider: LoggerProvider) -> None:
     """Bind the provider the sink and the stdlib handler emit to (replaces any previous one)."""
@@ -47,7 +99,9 @@ def bind(logger_provider: LoggerProvider) -> None:
         if _handler is not None:
             root.removeHandler(_handler)
         _provider = logger_provider
-        _handler = LoggingHandler(level=logging.NOTSET, logger_provider=logger_provider)
+        _handler = _SanitizingHandler(
+            level=logging.NOTSET, logger_provider=logger_provider
+        )
         _handler.addFilter(_SkipOtelInternals())
         root.addHandler(_handler)
 

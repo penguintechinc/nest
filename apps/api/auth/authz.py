@@ -89,7 +89,7 @@ def require_scope(scope: str) -> Callable[[F], F]:
             principal = current_principal()
             if not has_scope(principal.scopes, scope):
                 metrics.auth_denied("scope_denied")
-                log.info(
+                log.debug(  # the sampled WARN comes from metrics.auth_denied; detail at DEBUG
                     "scope_denied",
                     required=scope,
                     tenant=principal.tenant,
@@ -123,7 +123,7 @@ async def tenant_path_guard() -> None:
     present = {k: v for k, v in view_args.items() if k in _TENANT_ARGS}
     if unrecognized:
         metrics.auth_denied("tenant_arg_unrecognized")
-        log.warning("tenant_arg_unrecognized", rule=rule)
+        log.debug("tenant_arg_unrecognized", rule=rule)
         raise ProblemError(403, "nest.auth.tenant_mismatch", "tenant mismatch")
     if not present:
         return
@@ -131,5 +131,5 @@ async def tenant_path_guard() -> None:
     for value in present.values():
         if str(value) != str(principal.tenant):
             metrics.auth_denied("tenant_mismatch")
-            log.info("tenant_mismatch", tenant=principal.tenant)
+            log.debug("tenant_mismatch", tenant=principal.tenant)
             raise ProblemError(403, "nest.auth.tenant_mismatch", "tenant mismatch")

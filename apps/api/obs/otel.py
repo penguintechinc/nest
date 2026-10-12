@@ -50,7 +50,6 @@ R = TypeVar("R")
 
 SERVICE_NAME = "nest-hub-api"
 _TRACER_NAME = "nest-hub-api"
-_UPSTREAM_KINDS = frozenset({"k8s", "db", "http", "module"})
 
 
 @dataclass(slots=True, frozen=True)
@@ -256,15 +255,58 @@ def get_tracer() -> Tracer:
     return handles.tracer_provider.get_tracer(_TRACER_NAME)
 
 
-def instrument_asgi(
-    app: Callable[..., Awaitable[None]],
-) -> Callable[..., Awaitable[None]]:
+_ORIGINAL_SCOPE_KEY = "nest.original_scope"
+ASGIApp = Callable[..., Awaitable[None]]
+
+
+class _RedactScopeForSpans:
+    """Hand the OTel instrumentor a *redacted copy* of the scope, never the real one.
+
+    The instrumentor derives span attributes (http.target, http.url, query string, client ip/port)
+    from the scope. The raw path carries tenant ids, the query string arbitrary client data and the
+    client address is PII, so the copy has path ``/``, an empty query and no client. The original
+    scope rides along under ``_ORIGINAL_SCOPE_KEY`` for ``_RestoreScope`` (just inside the
+    instrumentor) to put back before the app runs.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        """Wrap the instrumented ``app``."""
+        self._app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        """Pass a redacted copy for http/websocket scopes; lifespan passes through."""
+        if scope["type"] in ("http", "websocket"):
+            scope = {
+                **scope,
+                "path": "/",
+                "raw_path": b"/",
+                "query_string": b"",
+                "client": None,
+                _ORIGINAL_SCOPE_KEY: scope,
+            }
+        await self._app(scope, receive, send)
+
+
+class _RestoreScope:
+    """Undo ``_RedactScopeForSpans`` so the application sees the real request scope."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        """Wrap the real ``app``."""
+        self._app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        """Swap the original scope back in (no-op if there is none)."""
+        await self._app(scope.get(_ORIGINAL_SCOPE_KEY, scope), receive, send)
+
+
+def instrument_asgi(app: ASGIApp) -> ASGIApp:
     """Wrap an ASGI app with server-span instrumentation bound to the current tracer provider.
 
-    The span starts as just the HTTP method (never the raw path, which carries tenant ids); the
-    Quart ``after_request`` hook renames it to the route template. The ASGI instrumentor's own
-    metrics are disabled (no-op meter) so only the bounded ``nest_hub_*`` instruments exist, and
-    receive/send child spans are dropped to keep trace volume sane.
+    Spans are started with a redacted scope (see ``_RedactScopeForSpans``) so no raw path, query
+    or client address reaches span attributes; ``RequestMetricsMiddleware`` later names the span
+    and sets http.target/url to the route template. The instrumentor's own metrics are disabled
+    (no-op meter) so only the bounded ``nest_hub_*`` instruments exist, and receive/send child
+    spans are dropped to keep trace volume sane.
     """
     from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
 
@@ -274,16 +316,14 @@ def instrument_asgi(
         """Name server spans by method only until the route template is known."""
         return str(scope.get("method") or "HTTP"), {}
 
-    return cast(
-        Callable[..., Awaitable[None]],
-        OpenTelemetryMiddleware(
-            app,
-            default_span_details=span_details,
-            tracer_provider=handles.tracer_provider,
-            meter_provider=NoOpMeterProvider(),
-            exclude_spans=["receive", "send"],
-        ),
+    instrumented = OpenTelemetryMiddleware(
+        _RestoreScope(app),
+        default_span_details=span_details,
+        tracer_provider=handles.tracer_provider,
+        meter_provider=NoOpMeterProvider(),
+        exclude_spans=["receive", "send"],
     )
+    return _RedactScopeForSpans(cast(ASGIApp, instrumented))
 
 
 def traced(name: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
@@ -292,9 +332,9 @@ def traced(name: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
     Works on sync and async callables. Exceptions are recorded on the span and re-raised.
     """
     kind = name.split(".", 1)[0]
-    if kind not in _UPSTREAM_KINDS:
+    if kind not in metrics.UPSTREAM_KINDS:
         raise ValueError(
-            f"traced name must start with one of {sorted(_UPSTREAM_KINDS)}: {name!r}"
+            f"traced name must start with one of {sorted(metrics.UPSTREAM_KINDS)}: {name!r}"
         )
 
     def decorator(fn: Callable[P, R]) -> Callable[P, R]:

@@ -9,6 +9,7 @@ values, and never PII.
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 
 import structlog
@@ -19,6 +20,20 @@ from opentelemetry.metrics import (
 )
 
 log = structlog.get_logger()
+
+HTTP_METHODS: frozenset[str] = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"}
+)
+UPSTREAM_KINDS: frozenset[str] = frozenset({"k8s", "db", "http", "module"})
+AUTH_DENIED_REASONS: frozenset[str] = frozenset(
+    {"unauthenticated", "scope_denied", "tenant_mismatch", "tenant_arg_unrecognized"}
+)
+OTHER = "other"
+
+# Auth-denial log sampling: first N per reason per window at WARNING, the rest at DEBUG, so an
+# unauthenticated flood cannot become a log flood (the counter still counts every denial).
+_LOG_BURST = 10
+_LOG_WINDOW_SECONDS = 60.0
 
 _LATENCY_BUCKETS: tuple[float, ...] = (
     0.005,
@@ -63,9 +78,32 @@ class _State:
     provider: MeterProvider | None = None
     instruments: _Instruments | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+    deny_windows: dict[str, tuple[float, int]] = field(default_factory=dict)
 
 
 _state = _State()
+
+
+def normalize_method(method: str) -> str:
+    """Map a (client-controlled) HTTP method onto the known set, else ``OTHER`` (bounded label)."""
+    upper = method.upper()
+    return upper if upper in HTTP_METHODS else "OTHER"
+
+
+def _bounded(value: str, allowed: frozenset[str]) -> str:
+    """Return ``value`` when allowed, else the constant ``other`` (never an unbounded label)."""
+    return value if value in allowed else OTHER
+
+
+def _deny_log_level(reason: str) -> str:
+    """Return "warning" for the first ``_LOG_BURST`` denials per reason per window, else "debug"."""
+    now = time.monotonic()
+    with _state.lock:
+        start, count = _state.deny_windows.get(reason, (now, 0))
+        if now - start >= _LOG_WINDOW_SECONDS:
+            start, count = now, 0
+        _state.deny_windows[reason] = (start, count + 1)
+    return "warning" if count < _LOG_BURST else "debug"
 
 
 def bind(meter_provider: MeterProvider | None) -> None:
@@ -119,21 +157,30 @@ def record_request(method: str, route: str, status: int, seconds: float) -> None
     """Record request latency; ``route`` MUST be a template such as ``/api/v1/tenants/<tenant_id>``."""
     _get().request_duration.record(
         seconds,
-        {"method": method, "route": route, "status_class": f"{status // 100}xx"},
+        {
+            "method": normalize_method(method),
+            "route": route,
+            "status_class": f"{status // 100}xx",
+        },
     )
 
 
 def record_upstream(kind: str, seconds: float, ok: bool) -> None:
     """Record an upstream call duration; ``kind`` is one of k8s, db, http, module."""
     _get().upstream_duration.record(
-        seconds, {"kind": kind, "ok": "true" if ok else "false"}
+        seconds,
+        {"kind": _bounded(kind, UPSTREAM_KINDS), "ok": "true" if ok else "false"},
     )
 
 
 def auth_denied(reason: str) -> None:
-    """Count one auth denial (nest_hub_auth_denied_total{reason}) and log it without PII."""
+    """Count one auth denial (nest_hub_auth_denied_total{reason}) and log it (sampled), no PII.
+
+    ``reason`` is bounded to ``AUTH_DENIED_REASONS``; anything else is labelled ``other``.
+    """
+    reason = _bounded(reason, AUTH_DENIED_REASONS)
     _get().auth_denied.add(1, {"reason": reason})
-    log.warning("auth_denied", reason=reason)
+    getattr(log, _deny_log_level(reason))("auth_denied", reason=reason)
 
 
 def set_probe_gauge(name: str, value: int) -> None:

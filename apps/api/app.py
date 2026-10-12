@@ -7,6 +7,7 @@ from typing import Any, cast
 
 import structlog
 from obs.asgi import ROUTE_STATE_KEY, UNMATCHED_ROUTE
+from obs.metrics import normalize_method
 from opentelemetry import trace
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from quart import Quart, Response, current_app, g, jsonify, request
@@ -109,7 +110,7 @@ def create_app(
 
         _api_logger.debug(
             "request.start",
-            method=request.method,
+            method=normalize_method(request.method),
             route=_route_template(),
             request_id=g.request_id,
         )
@@ -135,19 +136,18 @@ def create_app(
     @app.after_request
     async def after_request(response):
         """Record metrics and log request end."""
-        method = request.method
+        method = normalize_method(
+            request.method
+        )  # client-controlled: bound the label set
         path = _route_template()
         status = response.status_code or 200
         requests_total.labels(method=method, path=path, status=status).inc()
 
-        # Hand the template to the ASGI metrics layer and name the server span after it
+        # Hand the template to the ASGI metrics layer, which names the server span after it
         # (never the raw path, which carries tenant ids).
         cast(dict[str, Any], request.scope).setdefault("state", {})[ROUTE_STATE_KEY] = (
             path
         )
-        span = trace.get_current_span()
-        span.update_name(f"{method} {path}")
-        span.set_attribute("http.route", path)
 
         duration_ms = 0.0
         if hasattr(g, "start_time"):
