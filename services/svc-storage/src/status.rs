@@ -71,22 +71,23 @@ fn merged(
 }
 
 /// Status for a resource being provisioned: phase `Provisioning`,
-/// `Provisioning=True`, `Ready=False`.
+/// `Provisioning=True`, `Ready=False`, and a previously-set `Failed`
+/// condition reset to `False` (a retry must not keep reporting `Failed=True`).
 pub fn provisioning(
     existing: &[Condition],
     generation: Option<i64>,
     msg: &str,
 ) -> DataResourceStatus {
+    let mut updates = vec![
+        ("Provisioning", true, "Provisioning", msg),
+        ("Ready", false, "Provisioning", msg),
+    ];
+    if existing.iter().any(|c| c.type_ == "Failed") {
+        updates.push(("Failed", false, "Provisioning", msg));
+    }
     DataResourceStatus {
         phase: Some("Provisioning".to_string()),
-        conditions: Some(merged(
-            existing,
-            generation,
-            &[
-                ("Provisioning", true, "Provisioning", msg),
-                ("Ready", false, "Provisioning", msg),
-            ],
-        )),
+        conditions: Some(merged(existing, generation, &updates)),
         observed_generation: generation,
         ..Default::default()
     }
@@ -198,6 +199,22 @@ mod tests {
         assert_eq!(find(&s, "Provisioning").status, "True");
         assert_eq!(find(&s, "Ready").status, "False");
         assert_eq!(s.observed_generation, Some(3));
+    }
+
+    #[test]
+    fn provisioning_after_failure_resets_failed_condition() {
+        let prior = failed(&[], Some(1), "InvalidSize", "bad");
+        let s = provisioning(prior.conditions.as_deref().unwrap(), Some(2), "retrying");
+        assert_eq!(s.phase.as_deref(), Some("Provisioning"));
+        assert_eq!(find(&s, "Failed").status, "False");
+        assert_eq!(find(&s, "Provisioning").status, "True");
+        assert_eq!(find(&s, "Ready").status, "False");
+    }
+
+    #[test]
+    fn provisioning_from_scratch_does_not_add_failed_condition() {
+        let s = provisioning(&[], Some(1), "creating");
+        assert!(s.conditions.unwrap().iter().all(|c| c.type_ != "Failed"));
     }
 
     #[test]

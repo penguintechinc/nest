@@ -113,6 +113,76 @@ mod tests {
         assert!(!Error::NamespaceNotReady("n".into()).is_permanent());
     }
 
+    /// Builds one instance of every variant with its expected
+    /// `(reason, is_permanent)`; the length assert in the test flags a new variant.
+    fn all_variants() -> Vec<(Error, &'static str, bool)> {
+        vec![
+            (Error::MissingName, "MissingName", false),
+            (Error::MissingNamespace, "MissingNamespace", false),
+            (
+                Error::Kube(kube::Error::Auth(kube::client::AuthError::MissingCommand)),
+                "KubeError",
+                false,
+            ),
+            (
+                Error::Serialize(serde_json::from_str::<u8>("x").unwrap_err()),
+                "SerializeError",
+                false,
+            ),
+            (Error::Config("c".into()), "ConfigError", false),
+            (Error::InvalidSize("s".into()), "InvalidSize", true),
+            (Error::InvalidSpec("s".into()), "InvalidSpec", true),
+            (
+                Error::SsaConflict {
+                    kind: "k".into(),
+                    name: "n".into(),
+                },
+                "SsaConflict",
+                false,
+            ),
+            (Error::ImmutableField("f".into()), "ImmutableField", true),
+            (
+                Error::StorageClassNotFound("c".into()),
+                "StorageClassNotFound",
+                true,
+            ),
+            (
+                Error::EncryptionNotConfigured {
+                    class: "c".into(),
+                    kms_id: "k".into(),
+                },
+                "EncryptionNotConfigured",
+                true,
+            ),
+            (
+                Error::NamespaceNotReady("n".into()),
+                "NamespaceNotReady",
+                false,
+            ),
+            (Error::QuotaExceeded("q".into()), "QuotaExceeded", true),
+            (Error::Finalizer("boom".into()), "FinalizerError", false),
+            (Error::Other("o".into()), "Other", false),
+        ]
+    }
+
+    #[test]
+    fn reason_and_permanence_table_covers_every_variant() {
+        let table = all_variants();
+        assert_eq!(table.len(), 15);
+        for (e, reason, permanent) in &table {
+            assert_eq!(e.reason(), *reason, "reason for {e}");
+            assert_eq!(e.is_permanent(), *permanent, "permanence for {e}");
+        }
+    }
+
+    #[test]
+    fn from_conversions_map_to_expected_variants() {
+        let e: Error = serde_json::from_str::<u8>("x").unwrap_err().into();
+        assert_eq!(e.reason(), "SerializeError");
+        let e: Error = kube::Error::Auth(kube::client::AuthError::MissingCommand).into();
+        assert_eq!(e.reason(), "KubeError");
+    }
+
     #[test]
     fn every_permanent_variant_and_reason() {
         let perm = [

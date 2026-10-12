@@ -82,12 +82,14 @@ pub struct ResourceSize {
 /// Encryption config (the at-rest KMS slice of Go `TLSConfig`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TlsSpec {
-    /// KMS provider ID for encryption at rest. The Go type's JSON tag is
-    /// `atRestKmsId`; accepted as an alias on deserialize.
+    /// KMS provider ID for encryption at rest. Serialized with the Go JSON
+    /// tag `atRestKmsId` (a different spelling is pruned by the CRD schema,
+    /// silently dropping the setting); the legacy `atRestKMSID` is still
+    /// accepted on deserialize.
     #[serde(
         default,
-        rename = "atRestKMSID",
-        alias = "atRestKmsId",
+        rename = "atRestKmsId",
+        alias = "atRestKMSID",
         skip_serializing_if = "Option::is_none"
     )]
     pub at_rest_kms_id: Option<String>,
@@ -269,9 +271,21 @@ mod tests {
     }
 
     #[test]
-    fn go_kms_tag_is_accepted_as_alias() {
+    fn kms_id_deserializes_go_spelling_and_legacy_alias() {
         let t: TlsSpec = serde_json::from_value(serde_json::json!({"atRestKmsId":"k2"})).unwrap();
         assert_eq!(t.at_rest_kms_id.as_deref(), Some("k2"));
+        let t: TlsSpec = serde_json::from_value(serde_json::json!({"atRestKMSID":"k3"})).unwrap();
+        assert_eq!(t.at_rest_kms_id.as_deref(), Some("k3"));
+    }
+
+    #[test]
+    fn kms_id_serializes_go_spelling() {
+        let v = serde_json::to_value(TlsSpec {
+            at_rest_kms_id: Some("k1".into()),
+        })
+        .unwrap();
+        assert_eq!(v["atRestKmsId"], "k1");
+        assert!(v.get("atRestKMSID").is_none());
     }
 
     #[test]
