@@ -24,3 +24,32 @@ def test_categories_constant():
     assert CATEGORIES == frozenset(
         {"database", "object", "volume", "streaming", "search", "analytics"}
     )
+
+
+def test_cloud_storage_types_categorised():
+    """The 13 external cloud types resolve to object/volume (gate-bypass closure)."""
+    blocks = [
+        "ebs",
+        "azure-disk",
+        "gcp-disk",
+        "do-volume",
+        "vultr-block",
+        "linode-block",
+    ]
+    objs = [
+        "s3",
+        "gcs",
+        "azure-blob",
+        "do-spaces",
+        "vultr-object",
+        "linode-object",
+        "s3-compat",
+    ]
+    checked = 0
+    for ty in blocks:
+        assert category_for_type(ty) == "volume", ty
+        checked += 1
+    for ty in objs:
+        assert category_for_type(ty) == "object", ty
+        checked += 1
+    assert checked == 13

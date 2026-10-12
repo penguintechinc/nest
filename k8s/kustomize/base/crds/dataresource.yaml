@@ -41,8 +41,8 @@ spec:
                 rule: >-
                   !has(self.category) ||
                   (self.category == 'database' && self.type in ['postgres','mariadb','mysql','keyvalue','timeseries','vector','rockfs']) ||
-                  (self.category == 'object' && self.type in ['object']) ||
-                  (self.category == 'volume' && self.type in ['pvc/block','pvc/file','nfs','iscsi','filesystem']) ||
+                  (self.category == 'object' && self.type in ['object','s3','gcs','azure-blob','do-spaces','vultr-object','linode-object','s3-compat']) ||
+                  (self.category == 'volume' && self.type in ['pvc/block','pvc/file','nfs','iscsi','filesystem','ebs','azure-disk','gcp-disk','do-volume','vultr-block','linode-block']) ||
                   (self.category == 'streaming' && self.type in ['kafka','valkey-stream']) ||
                   (self.category == 'search' && self.type in ['search']) ||
                   (self.category == 'analytics' && self.type in ['clickhouse','warehouse/trino','lakehouse/iceberg'])

@@ -12,12 +12,25 @@ database:
   - rockfs
 object:
   - object
+  - s3
+  - gcs
+  - azure-blob
+  - do-spaces
+  - vultr-object
+  - linode-object
+  - s3-compat
 volume:
   - pvc/block
   - pvc/file
   - nfs
   - iscsi
   - filesystem
+  - ebs
+  - azure-disk
+  - gcp-disk
+  - do-volume
+  - vultr-block
+  - linode-block
 streaming:
   - kafka
   - valkey-stream
