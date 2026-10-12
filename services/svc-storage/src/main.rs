@@ -6,6 +6,7 @@ pub mod config;
 pub mod controller;
 pub mod crd;
 pub mod error;
+pub mod gate;
 pub mod lease;
 pub mod lease_io;
 pub mod otlp;
