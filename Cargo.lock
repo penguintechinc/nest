@@ -2300,6 +2300,7 @@ dependencies = [
  "axum",
  "futures",
  "http",
+ "json-patch",
  "k8s-openapi",
  "kube",
  "nest-gating",

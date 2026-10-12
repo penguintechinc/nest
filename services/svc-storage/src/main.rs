@@ -12,6 +12,7 @@ pub mod lease_io;
 pub mod otlp;
 pub mod server;
 pub mod status;
+pub mod store;
 pub mod telemetry;
 
 fn main() {}
