@@ -227,3 +227,51 @@ async def test_delete_nonexistent(client, bearer_token):
         headers={"Authorization": f"Bearer {bearer_token}"},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origination", ["managed", "imported"])
+@pytest.mark.parametrize("cloud_type", ["s3", "ebs", "s3-compat", "linode-block"])
+async def test_create_cloud_type_rejected_unless_external(
+    client, bearer_token, cloud_type, origination
+):
+    """Cloud-native types have no in-cluster reconciler; only origination=external is valid."""
+    body = {
+        "name": "cloud-dr",
+        "type": cloud_type,
+        "class": "",
+        "origination": origination,
+    }
+    if origination == "imported":
+        body["import"] = {"connectionString": "s3://bucket"}
+    response = await client.post(
+        "/api/v1/tenants/test-tenant/data-resources",
+        headers={"Authorization": f"Bearer {bearer_token}"},
+        json=body,
+    )
+    assert response.status_code == 400
+    data = await response.get_json()
+    assert data["code"] == "nest.dataresource.invalid_type"
+    assert "origination=external" in data["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cloud_type", ["s3", "ebs", "s3-compat", "linode-block"])
+async def test_create_cloud_type_external_passes_type_check(
+    client, bearer_token, cloud_type
+):
+    """origination=external with a cloud type must pass the type check."""
+    response = await client.post(
+        "/api/v1/tenants/test-tenant/data-resources",
+        headers={"Authorization": f"Bearer {bearer_token}"},
+        json={
+            "name": "cloud-ext",
+            "type": cloud_type,
+            "class": "",
+            "origination": "external",
+            "external": {"provider": "aws"},
+        },
+    )
+    data = await response.get_json()
+    assert data.get("code") != "nest.dataresource.invalid_type", data
+    assert response.status_code == 202, data

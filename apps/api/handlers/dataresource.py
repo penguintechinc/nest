@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 
-from categories import all_types, category_for_type
+from categories import all_types, category_for_type, is_cloud_storage_type
 from gating import evaluate_category_gate
 from middleware import AuditEvent, emit_audit, get_claims, get_tenant
 from models import DataResourceRecord
@@ -133,6 +133,24 @@ async def create_data_resource(store: Store):
                 {
                     "code": "nest.dataresource.invalid_type",
                     "message": f"unknown resource type: {resource_type}",
+                    "requestId": request_id,
+                }
+            ),
+            400,
+        )
+
+    # Cloud-native types have no in-cluster reconciler: the Go controller only
+    # handles them via the external branch, so managed/imported creation would
+    # return 2xx and then fail asynchronously. Reject up front.
+    if is_cloud_storage_type(resource_type) and origination != "external":
+        return (
+            jsonify(
+                {
+                    "code": "nest.dataresource.invalid_type",
+                    "message": (
+                        f"resource type '{resource_type}' is cloud-native and "
+                        "requires origination=external"
+                    ),
                     "requestId": request_id,
                 }
             ),

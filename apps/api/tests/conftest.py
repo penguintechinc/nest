@@ -128,6 +128,14 @@ def allow_category_gate():  # type: ignore[no-untyped-def]
         yield
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limit_buckets() -> None:
+    """Clear the module-global per-tenant token buckets so tests cannot starve each other."""
+    from middleware import ratelimit
+
+    ratelimit._buckets.clear()
+
+
 @pytest.fixture
 async def client():  # type: ignore[no-untyped-def]
     """Create a test app with fresh MemoryStore."""

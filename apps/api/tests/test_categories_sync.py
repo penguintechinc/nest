@@ -53,3 +53,20 @@ def test_cloud_storage_types_categorised():
         assert category_for_type(ty) == "object", ty
         checked += 1
     assert checked == 13
+
+
+def test_cloud_storage_types_match_go_source():
+    """CLOUD_STORAGE_TYPES must equal the Go CloudStorageTypes map (13 entries)."""
+    import re
+
+    from categories import CLOUD_STORAGE_TYPES
+
+    repo_root = Path(__file__).resolve().parents[3]
+    src = (repo_root / "apis/v1/storage_types.go").read_text()
+    consts = dict(re.findall(r'(Type\w+)\s*=\s*"([^"]+)"', src))
+    body = re.search(
+        r"CloudStorageTypes = map\[string\]bool\{(.*?)\n\}", src, re.S
+    ).group(1)
+    go_types = {consts[k] for k in re.findall(r"(Type\w+):", body)}
+    assert len(go_types) == 13
+    assert CLOUD_STORAGE_TYPES == go_types
