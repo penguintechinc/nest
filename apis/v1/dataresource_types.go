@@ -44,6 +44,12 @@ type DataResourceSpec struct {
 	// Origination mode: managed, imported, external
 	// +kubebuilder:default=managed
 	Origination Origination `json:"origination,omitempty"`
+	// DeletionPolicy controls whether the backing cloud resource is kept (Retain,
+	// the default) or removed (Delete) when the CR is deleted. Honored by the
+	// Rust controllers only; the legacy Go reconciler ignores it.
+	// +kubebuilder:validation:Enum=Retain;Delete
+	// +kubebuilder:default=Retain
+	DeletionPolicy string `json:"deletionPolicy,omitempty"`
 	// HA enables high availability
 	HA bool `json:"ha,omitempty"`
 	// Replicas configuration

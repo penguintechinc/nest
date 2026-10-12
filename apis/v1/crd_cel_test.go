@@ -2,10 +2,13 @@ package v1
 
 import (
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 // TestCRDCELMatchesMapping asserts the CRD's x-kubernetes-validations CEL rule
@@ -72,4 +75,100 @@ func parseCELList(s string) []string {
 		}
 	}
 	return out
+}
+
+// crdSchemaProps loads the DataResource CRD and returns the top-level
+// spec/status schema property maps of the first served version.
+func crdSchemaProps(t *testing.T) (spec, status map[string]any) {
+	t.Helper()
+	raw, err := os.ReadFile("../../k8s/kustomize/base/crds/dataresource.yaml")
+	if err != nil {
+		t.Fatalf("read CRD: %v", err)
+	}
+	var crd map[string]any
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatalf("parse CRD: %v", err)
+	}
+	versions := dig(t, crd, "spec", "versions").([]any)
+	v0 := versions[0].(map[string]any)
+	props := dig(t, v0, "schema", "openAPIV3Schema", "properties").(map[string]any)
+	spec = dig(t, props, "spec", "properties").(map[string]any)
+	status = dig(t, props, "status", "properties").(map[string]any)
+	return spec, status
+}
+
+// dig walks nested map[string]any by key path, failing the test on a miss.
+func dig(t *testing.T, m map[string]any, path ...string) any {
+	t.Helper()
+	var cur any = m
+	for _, k := range path {
+		mm, ok := cur.(map[string]any)
+		if !ok {
+			t.Fatalf("path %v: %q parent is not a map", path, k)
+		}
+		cur, ok = mm[k]
+		if !ok {
+			t.Fatalf("CRD schema missing %v (at %q)", path, k)
+		}
+	}
+	return cur
+}
+
+// jsonFieldNames returns the json tag names of every field of struct type t.
+func jsonFieldNames(t reflect.Type) []string {
+	var out []string
+	for i := 0; i < t.NumField(); i++ {
+		name := strings.Split(t.Field(i).Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// TestCRDSchemaCoversGoSpecFields guards against API-server pruning: every
+// json field the Go types declare for external config and status must exist in
+// the CRD schema, and spec.deletionPolicy must be Retain|Delete defaulting to Retain.
+func TestCRDSchemaCoversGoSpecFields(t *testing.T) {
+	spec, status := crdSchemaProps(t)
+
+	dp := dig(t, spec, "deletionPolicy").(map[string]any)
+	if got := dp["default"]; got != "Retain" {
+		t.Errorf("deletionPolicy default = %v, want Retain", got)
+	}
+	if got, _ := dp["enum"].([]any); len(got) != 2 || got[0] != "Retain" || got[1] != "Delete" {
+		t.Errorf("deletionPolicy enum = %v, want [Retain Delete]", dp["enum"])
+	}
+
+	ext := dig(t, spec, "external", "properties").(map[string]any)
+	for _, k := range []string{"blockVolume", "objectBucket", "extra"} {
+		if _, ok := ext[k]; !ok {
+			t.Errorf("CRD spec.external missing %q", k)
+		}
+	}
+	for _, k := range []string{"volumeId", "observedGeneration"} {
+		if _, ok := status[k]; !ok {
+			t.Errorf("CRD status missing %q", k)
+		}
+	}
+
+	examined := 0
+	check := func(label string, typ reflect.Type, props map[string]any) {
+		for _, f := range jsonFieldNames(typ) {
+			examined++
+			if _, ok := props[f]; !ok {
+				t.Errorf("%s: Go field json %q absent from CRD schema (would be pruned)", label, f)
+			}
+		}
+	}
+	check("ExternalSpec", reflect.TypeOf(ExternalSpec{}), ext)
+	check("DataResourceStatus", reflect.TypeOf(DataResourceStatus{}), status)
+	check("BlockVolumeConfig", reflect.TypeOf(BlockVolumeConfig{}),
+		dig(t, ext, "blockVolume", "properties").(map[string]any))
+	check("ObjectBucketConfig", reflect.TypeOf(ObjectBucketConfig{}),
+		dig(t, ext, "objectBucket", "properties").(map[string]any))
+	t.Logf("examined %d json fields", examined)
+	if examined == 0 {
+		t.Fatal("0 fields examined")
+	}
 }

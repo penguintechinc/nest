@@ -988,6 +988,14 @@ components:
           example: cnpg
         origination:
           $ref: "#/components/schemas/Origination"
+        deletionPolicy:
+          type: string
+          enum: [Retain, Delete]
+          default: Retain
+          description: >-
+            Whether the backing cloud resource is kept (Retain) or removed
+            (Delete) when the DataResource is deleted. Honored by the Rust
+            controllers only.
         phase:
           $ref: "#/components/schemas/Phase"
         createdAt:
