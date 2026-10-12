@@ -260,6 +260,18 @@ jobs:
         LICENSE_KEY: PENG-TEST-TEST-TEST-TEST-ABCD
         PRODUCT_NAME: test-product
 
+    - name: Auth parity gates (blocking)
+      run: |
+        # Go-parity gates: 221-case auth matrix + scope-table oracle. No masking; -s prints
+        # the examined denominators so a hollow run is visible.
+        set -euo pipefail
+        cd apps/api
+        python3 -m pytest -s -p no:cacheprovider \
+          tests/auth/test_auth_matrix.py tests/auth/test_scope_table.py
+      env:
+        DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/test_db
+        REDIS_URL: redis://localhost:6379/1
+
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@57e3a136b779b570ffcdbf80b3bdc90e7fab3de2  # v6
       with:

@@ -18,9 +18,10 @@ from app import create_app  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey  # noqa: E402
 from store.store import MemoryStore  # noqa: E402
 
-from tests.tokens import (  # noqa: E402
+from tests.tokens import (  # noqa: E402,F401
     _generate_test_keypair,
     _mint_token,
+    mint_for_kind,  # re-exported: builds each auth-matrix token_kind
 )
 
 
