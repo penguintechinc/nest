@@ -6,6 +6,11 @@ pub mod config;
 pub mod controller;
 pub mod crd;
 pub mod error;
+pub mod lease;
+pub mod lease_io;
+pub mod otlp;
+pub mod server;
 pub mod status;
+pub mod telemetry;
 
 fn main() {}
