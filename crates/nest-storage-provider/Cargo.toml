@@ -1,0 +1,23 @@
+[package]
+name = "nest-storage-provider"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Nest storage provider abstraction for external cloud storage backends."
+publish = false
+
+[features]
+default = ["aws", "gcp", "azure", "do", "vultr", "linode"]
+aws = []
+gcp = []
+azure = []
+do = []
+vultr = []
+linode = []
+
+[dependencies]
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
