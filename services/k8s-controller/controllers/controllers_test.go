@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -2723,5 +2724,141 @@ func TestReconcileRustOwnedTypeDeleteSkip(t *testing.T) {
 	// its finalizer.
 	if len(got.Finalizers) != 1 || got.Finalizers[0] != rustPlaceholderFinalizer {
 		t.Fatalf("finalizers = %v, want unchanged [%q] — Go must not mutate a rust-owned resource on delete", got.Finalizers, rustPlaceholderFinalizer)
+	}
+}
+
+// TestReconcileRustOwnedP2aTypesSkipped locks the strangler skip for every
+// P2a (svc-storage) type, on create and delete, and on both the in-cluster
+// and external-origination paths. The skip must precede the finalizer add and
+// the origination==external branch, so the Go controller performs zero writes.
+func TestReconcileRustOwnedP2aTypesSkipped(t *testing.T) {
+	cases := []struct {
+		typ      string
+		external bool
+	}{
+		{"object", false}, {"pvc/block", false}, {"pvc/file", false}, {"filesystem", false},
+		{"ebs", true}, {"azure-disk", true}, {"gcp-disk", true}, {"do-volume", true},
+		{"vultr-block", true}, {"linode-block", true}, {"s3", true}, {"gcs", true},
+		{"azure-blob", true}, {"do-spaces", true}, {"vultr-object", true},
+		{"linode-object", true}, {"s3-compat", true},
+	}
+	const placeholder = "svc-storage.penguintech.io/placeholder"
+	for _, tc := range cases {
+		for _, deleting := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/delete=%v", tc.typ, deleting), func(t *testing.T) {
+				t.Setenv("NEST_RUST_OWNED_TYPES", tc.typ)
+				scheme := newTestScheme(t)
+				dr := &nestv1.DataResource{
+					ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "default"},
+					Spec:       nestv1.DataResourceSpec{Type: tc.typ, Tenant: "t1", Class: "standard"},
+				}
+				if deleting {
+					// The apiserver/fake client only persist a DeletionTimestamp
+					// alongside a finalizer; use a non-Go placeholder.
+					now := metav1.Now()
+					dr.Finalizers = []string{placeholder}
+					dr.DeletionTimestamp = &now
+				}
+				if tc.external {
+					dr.Spec.Origination = nestv1.OriginationExternal
+					dr.Spec.External = &nestv1.ExternalSpec{Provider: "aws"}
+				}
+				var writes int
+				fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dr).
+					WithStatusSubresource(&nestv1.DataResource{}).
+					WithInterceptorFuncs(interceptor.Funcs{
+						Create: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.CreateOption) error {
+							writes++
+							return c.Create(ctx, o, opts...)
+						},
+						Update: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.UpdateOption) error {
+							writes++
+							return c.Update(ctx, o, opts...)
+						},
+						Patch: func(ctx context.Context, c client.WithWatch, o client.Object, p client.Patch, opts ...client.PatchOption) error {
+							writes++
+							return c.Patch(ctx, o, p, opts...)
+						},
+						Delete: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.DeleteOption) error {
+							writes++
+							return c.Delete(ctx, o, opts...)
+						},
+						SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, o client.Object, opts ...client.SubResourceUpdateOption) error {
+							writes++
+							return c.SubResource(sub).Update(ctx, o, opts...)
+						},
+					}).Build()
+				r := &DataResourceReconciler{Client: fc, Scheme: scheme}
+				res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "x", Namespace: "default"}})
+				if err != nil || res != (ctrl.Result{}) {
+					t.Fatalf("res=%v err=%v, want zero/nil", res, err)
+				}
+				if writes != 0 {
+					t.Fatalf("Go controller wrote %d times for rust-owned %s", writes, tc.typ)
+				}
+				var got nestv1.DataResource
+				if gerr := fc.Get(context.Background(), types.NamespacedName{Name: "x", Namespace: "default"}, &got); gerr != nil {
+					t.Fatalf("get: %v", gerr)
+				}
+				if containsString(got.Finalizers, "nest.penguintech.io/dataresource") {
+					t.Fatalf("Go finalizer added to rust-owned %s: %v", tc.typ, got.Finalizers)
+				}
+			})
+		}
+	}
+}
+
+// TestReconcileRustOwnedDoesNotSkipGoOwnedVolumeTypes proves the skip is
+// scoped to the listed types only: nfs is not in the owned set, so the Go
+// controller still takes ownership (adds its finalizer) even when other P2a
+// types are rust-owned.
+func TestReconcileRustOwnedDoesNotSkipGoOwnedVolumeTypes(t *testing.T) {
+	t.Setenv("NEST_RUST_OWNED_TYPES", "object,pvc/block,pvc/file,filesystem,ebs,s3")
+	scheme := newTestScheme(t)
+	dr := &nestv1.DataResource{
+		ObjectMeta: metav1.ObjectMeta{Name: "nfs-go", Namespace: "default"},
+		Spec:       nestv1.DataResourceSpec{Type: "nfs", Tenant: "t1", Class: "standard"},
+	}
+	fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dr).
+		WithStatusSubresource(&nestv1.DataResource{}).Build()
+	r := &DataResourceReconciler{Client: fc, Scheme: scheme}
+	// reconcileNFS may error on missing gateway env; only the finalizer matters here.
+	_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "nfs-go", Namespace: "default"}})
+	var got nestv1.DataResource
+	if err := fc.Get(context.Background(), types.NamespacedName{Name: "nfs-go", Namespace: "default"}, &got); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !containsString(got.Finalizers, "nest.penguintech.io/dataresource") {
+		t.Fatalf("finalizers = %v, want Go finalizer on non-owned type nfs", got.Finalizers)
+	}
+}
+
+// TestReconcileExternalReachedWhenEnvUnset is the mirror assertion: with
+// NEST_RUST_OWNED_TYPES unset, an external ebs resource still reaches
+// reconcileExternal (Go behavior unchanged). Omitting spec.external makes
+// reconcileExternal fail deterministically, without any cloud call.
+func TestReconcileExternalReachedWhenEnvUnset(t *testing.T) {
+	t.Setenv("NEST_RUST_OWNED_TYPES", "")
+	scheme := newTestScheme(t)
+	dr := &nestv1.DataResource{
+		ObjectMeta: metav1.ObjectMeta{Name: "ebs-go", Namespace: "default"},
+		Spec: nestv1.DataResourceSpec{
+			Type: "ebs", Tenant: "t1", Class: "standard",
+			Origination: nestv1.OriginationExternal,
+		},
+	}
+	fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dr).
+		WithStatusSubresource(&nestv1.DataResource{}).Build()
+	r := &DataResourceReconciler{Client: fc, Scheme: scheme}
+	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ebs-go", Namespace: "default"}})
+	if err == nil || !strings.Contains(err.Error(), "missing spec.external") {
+		t.Fatalf("err = %v, want reconcileExternal 'missing spec.external' error", err)
+	}
+	var got nestv1.DataResource
+	if gerr := fc.Get(context.Background(), types.NamespacedName{Name: "ebs-go", Namespace: "default"}, &got); gerr != nil {
+		t.Fatalf("get: %v", gerr)
+	}
+	if !containsString(got.Finalizers, "nest.penguintech.io/dataresource") {
+		t.Fatalf("finalizers = %v, want Go finalizer when env unset", got.Finalizers)
 	}
 }

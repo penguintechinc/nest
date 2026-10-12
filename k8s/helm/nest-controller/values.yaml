@@ -26,6 +26,9 @@ env:
   PORT: "8080"
   LOG_LEVEL: warn
   LEADER_ELECT_ENABLED: "true"
+  # Strangler toggle: must equal the union of the Rust svc-* charts'
+  # NEST_RUST_OWNED_TYPES (tests/contract/test_rust_owned_sets.py enforces it).
+  NEST_RUST_OWNED_TYPES: "valkey-stream"
 
 probes:
   liveness:
