@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/alpha",
+    "body": null,
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t2"
+  },
+  "response": {
+    "status": 403,
+    "headers": {},
+    "body": {
+      "error": "tenant mismatch"
+    }
+  }
+}

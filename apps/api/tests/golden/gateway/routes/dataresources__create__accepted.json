@@ -1,0 +1,29 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "body": {
+      "name": "new-one",
+      "type": "postgres"
+    },
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 202,
+    "headers": {
+      "Location": "/api/v1/tenants/t1/dataresources/new-one"
+    },
+    "body": {
+      "dataresource": {
+        "class": "",
+        "name": "new-one",
+        "namespace": "t1",
+        "phase": "",
+        "tenant": "t1",
+        "type": "postgres"
+      },
+      "status": "accepted"
+    }
+  }
+}

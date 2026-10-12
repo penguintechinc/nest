@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "body": {
+      "name": "alpha",
+      "type": "warehouse/trino"
+    },
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 409,
+    "headers": {},
+    "body": {
+      "error": "warehouse already exists"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/warehouses/missing",
+    "body": null,
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": "warehouse not found"
+    }
+  }
+}

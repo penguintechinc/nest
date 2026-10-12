@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses/other",
+    "body": null,
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": "warehouse not found"
+    }
+  }
+}

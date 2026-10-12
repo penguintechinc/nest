@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "body": null,
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "count": 0,
+      "dataresources": [],
+      "pagination": {
+        "limit": 50,
+        "offset": 0,
+        "total": 0
+      },
+      "tenant": "t1"
+    }
+  }
+}
