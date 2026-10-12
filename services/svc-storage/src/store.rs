@@ -727,6 +727,7 @@ pub(crate) mod testing {
         statuses: BTreeMap<(String, String), DataResourceStatus>,
         annotations: BTreeMap<(String, String, String), String>,
         finalizers: BTreeMap<(String, String), Vec<String>>,
+        finalizer_log: Vec<Vec<String>>,
         writes: Vec<Write>,
         failures: VecDeque<(Option<&'static str>, Error)>,
     }
@@ -840,6 +841,11 @@ pub(crate) mod testing {
                 .annotations
                 .get(&(dr_ns.into(), dr_name.into(), key.into()))
                 .cloned()
+        }
+
+        /// Every finalizer list passed to `replace_finalizers`, in call order.
+        pub fn finalizer_writes(&self) -> Vec<Vec<String>> {
+            self.st.lock().unwrap().finalizer_log.clone()
         }
 
         /// Finalizers last replaced on `dr_ns/dr_name`.
@@ -1106,6 +1112,7 @@ pub(crate) mod testing {
             finalizers: &[String],
         ) -> Result<()> {
             let mut st = self.enter("replace_finalizers", dr_ns, dr_name, None, true)?;
+            st.finalizer_log.push(finalizers.to_vec());
             st.finalizers
                 .insert((dr_ns.into(), dr_name.into()), finalizers.to_vec());
             Ok(())
