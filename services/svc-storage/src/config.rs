@@ -42,7 +42,7 @@ pub struct Config {
 
 /// Returns true if `s` is a valid DNS-1123 label (lowercase alnum / `-`,
 /// 1..=63 chars, starting and ending with alnum).
-fn is_dns1123_label(s: &str) -> bool {
+pub(crate) fn is_dns1123_label(s: &str) -> bool {
     let b = s.as_bytes();
     if b.is_empty() || b.len() > 63 {
         return false;

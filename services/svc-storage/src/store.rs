@@ -10,10 +10,9 @@
 use std::future::Future;
 
 use k8s_openapi::api::core::v1::{Namespace, PersistentVolumeClaim, Secret};
-use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::storage::v1::StorageClass;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kube::api::{Api, DeleteParams, DynamicObject, Patch, PatchParams, PostParams};
+use kube::api::{Api, DeleteParams, DynamicObject, Patch, PatchParams};
 use kube::core::{ApiResource, GroupVersionKind};
 use kube::Client;
 use serde::de::DeserializeOwned;
@@ -26,6 +25,13 @@ use crate::error::{Error, Result};
 /// SSA field manager for every write this controller makes. The Go controller
 /// uses a different manager, so the two controllers cannot silently fight.
 pub const FIELD_MANAGER: &str = "nest-svc-storage";
+
+/// SSA field manager for the tenant-namespace baseline (Namespace + PSA labels +
+/// default-deny `CiliumNetworkPolicy`). Deliberately distinct from
+/// [`FIELD_MANAGER`] and shared by every Rust controller that ensures a tenant
+/// namespace, so they converge on one owner instead of split-braining it
+/// (interim until issue #46 centralises tenant-namespace provisioning).
+pub const TENANT_BOOTSTRAP_FIELD_MANAGER: &str = "nest-tenant-bootstrap";
 
 /// Label naming the owning `DataResource` on every child object.
 pub const LABEL_DATARESOURCE: &str = "nest.penguintech.io/dataresource";
@@ -113,13 +119,16 @@ pub fn owned_by(meta: &ObjectMeta, dr_ns: &str, dr_name: &str) -> bool {
 pub trait Store: Send + Sync {
     /// Gets a Namespace.
     fn get_namespace(&self, name: &str) -> impl Future<Output = Result<Option<Namespace>>> + Send;
-    /// Creates a Namespace; AlreadyExists (409) is success.
-    fn create_namespace(&self, ns: &Namespace) -> impl Future<Output = Result<()>> + Send;
-    /// Creates `np` in `ns` unless it exists (409 is success).
-    fn create_network_policy_if_absent(
+    /// Server-Side-Applies a tenant Namespace under
+    /// [`TENANT_BOOTSTRAP_FIELD_MANAGER`] (never forced: a conflicting field set
+    /// by another manager is [`Error::SsaConflict`], not silently overwritten).
+    fn apply_tenant_namespace(&self, ns: &Namespace) -> impl Future<Output = Result<()>> + Send;
+    /// Server-Side-Applies the default-deny `CiliumNetworkPolicy` `cnp` in `ns`
+    /// under [`TENANT_BOOTSTRAP_FIELD_MANAGER`] (never forced).
+    fn apply_tenant_network_policy(
         &self,
         ns: &str,
-        np: &NetworkPolicy,
+        cnp: &DynamicObject,
     ) -> impl Future<Output = Result<()>> + Send;
     /// Gets a PVC.
     fn get_pvc(
@@ -266,19 +275,16 @@ fn apply_params(mode: ApplyMode, kind: &str, ns: &str, name: &str) -> PatchParam
     }
 }
 
+/// Plain (never forced) SSA params under [`TENANT_BOOTSTRAP_FIELD_MANAGER`].
+fn bootstrap_params() -> PatchParams {
+    PatchParams::apply(TENANT_BOOTSTRAP_FIELD_MANAGER)
+}
+
 /// Non-apply write params (merge/JSON patch) under [`FIELD_MANAGER`].
 fn write_params() -> PatchParams {
     PatchParams {
         field_manager: Some(FIELD_MANAGER.to_string()),
         ..PatchParams::default()
-    }
-}
-
-/// Create params under [`FIELD_MANAGER`].
-fn post_params() -> PostParams {
-    PostParams {
-        field_manager: Some(FIELD_MANAGER.to_string()),
-        ..PostParams::default()
     }
 }
 
@@ -296,6 +302,14 @@ fn osu_resource() -> ApiResource {
         "v1",
         "CephObjectStoreUser",
     ))
+}
+
+/// `ApiResource` for Cilium's `CiliumNetworkPolicy`.
+fn cilium_policy_resource() -> ApiResource {
+    ApiResource::from_gvk_with_plural(
+        &GroupVersionKind::gvk("cilium.io", "v2", "CiliumNetworkPolicy"),
+        "ciliumnetworkpolicies",
+    )
 }
 
 /// `ApiResource` for the Go-owned `Tenant` CR.
@@ -366,14 +380,31 @@ impl Store for KubeStore {
         opt(api.get_opt(name).await)
     }
 
-    async fn create_namespace(&self, ns: &Namespace) -> Result<()> {
+    async fn apply_tenant_namespace(&self, ns: &Namespace) -> Result<()> {
+        let name = ns.metadata.name.as_deref().ok_or(Error::MissingName)?;
         let api: Api<Namespace> = Api::all(self.client.clone());
-        tolerate(api.create(&post_params(), ns).await, 409)
+        let r = api
+            .patch(name, &bootstrap_params(), &Patch::Apply(ns))
+            .await;
+        map_apply(r, "Namespace", name)
     }
 
-    async fn create_network_policy_if_absent(&self, ns: &str, np: &NetworkPolicy) -> Result<()> {
-        let api: Api<NetworkPolicy> = self.ns_api(ns);
-        tolerate(api.create(&post_params(), np).await, 409)
+    async fn apply_tenant_network_policy(&self, ns: &str, cnp: &DynamicObject) -> Result<()> {
+        let name = cnp.metadata.name.as_deref().ok_or(Error::MissingName)?;
+        let ar = cilium_policy_resource();
+        // SSA needs apiVersion/kind in the body; stamp them if the caller did not.
+        let mut body = cnp.clone();
+        if body.types.is_none() {
+            body.types = Some(kube::core::TypeMeta {
+                api_version: ar.api_version.clone(),
+                kind: ar.kind.clone(),
+            });
+        }
+        let api = Api::<DynamicObject>::namespaced_with(self.client.clone(), ns, &ar);
+        let r = api
+            .patch(name, &bootstrap_params(), &Patch::Apply(&body))
+            .await;
+        map_apply(r, "CiliumNetworkPolicy", name)
     }
 
     async fn get_pvc(&self, ns: &str, name: &str) -> Result<Option<PersistentVolumeClaim>> {
@@ -638,8 +669,8 @@ pub(crate) mod testing {
                 ("v1", "PersistentVolumeClaim")
             } else if path.contains("/secrets") {
                 ("v1", "Secret")
-            } else if path.contains("/namespaces/") && path.ends_with("/networkpolicies") {
-                ("networking.k8s.io/v1", "NetworkPolicy")
+            } else if path.contains("/ciliumnetworkpolicies") {
+                ("cilium.io/v2", "CiliumNetworkPolicy")
             } else if path.contains("/cephobjectstoreusers") {
                 ("ceph.rook.io/v1", "CephObjectStoreUser")
             } else if path.contains("/tenants") {
@@ -718,7 +749,7 @@ pub(crate) mod testing {
     #[derive(Default)]
     struct State {
         namespaces: BTreeMap<String, Namespace>,
-        netpols: BTreeMap<(String, String), NetworkPolicy>,
+        netpols: BTreeMap<(String, String), DynamicObject>,
         pvcs: BTreeMap<(String, String), PersistentVolumeClaim>,
         secrets: BTreeMap<(String, String), Secret>,
         classes: BTreeMap<String, StorageClass>,
@@ -751,13 +782,18 @@ pub(crate) mod testing {
     /// one exists (what the apiserver does: `Apply` for SSA, `Update` for a
     /// patch/create carrying `fieldManager`).
     fn stamp(meta: &mut ObjectMeta, operation: &str) {
-        if has_entry(meta, FIELD_MANAGER, operation) {
+        stamp_as(meta, FIELD_MANAGER, operation);
+    }
+
+    /// [`stamp`] for an explicit field `manager`.
+    fn stamp_as(meta: &mut ObjectMeta, manager: &str, operation: &str) {
+        if has_entry(meta, manager, operation) {
             return;
         }
         meta.managed_fields
             .get_or_insert_with(Vec::new)
             .push(ManagedFieldsEntry {
-                manager: Some(FIELD_MANAGER.to_string()),
+                manager: Some(manager.to_string()),
                 operation: Some(operation.to_string()),
                 ..ManagedFieldsEntry::default()
             });
@@ -800,6 +836,21 @@ pub(crate) mod testing {
         pub fn seed_namespace(&self, ns: Namespace) {
             let n = ns.metadata.name.clone().unwrap_or_default();
             self.st.lock().unwrap().namespaces.insert(n, ns);
+        }
+
+        /// The stored Namespace `name`, if any.
+        pub fn namespace(&self, name: &str) -> Option<Namespace> {
+            self.st.lock().unwrap().namespaces.get(name).cloned()
+        }
+
+        /// The stored default-deny policy `name` in `ns`, if any.
+        pub fn network_policy(&self, ns: &str, name: &str) -> Option<DynamicObject> {
+            self.st
+                .lock()
+                .unwrap()
+                .netpols
+                .get(&(ns.to_string(), name.to_string()))
+                .cloned()
         }
 
         /// Seeds a StorageClass.
@@ -940,23 +991,33 @@ pub(crate) mod testing {
             Ok(st.namespaces.get(name).cloned())
         }
 
-        async fn create_namespace(&self, ns: &Namespace) -> Result<()> {
+        async fn apply_tenant_namespace(&self, ns: &Namespace) -> Result<()> {
             let name = ns.metadata.name.clone().unwrap_or_default();
-            let mut st = self.enter("create_namespace", "", &name, None, true)?;
-            st.namespaces.entry(name).or_insert_with(|| ns.clone());
+            let mut st = self.enter("apply_tenant_namespace", "", &name, None, true)?;
+            let mut obj = ns.clone();
+            // A real SSA apply merges our labels onto the live object (operator
+            // labels survive) and keeps previously recorded managers.
+            if let Some(existing) = st.namespaces.get(&name) {
+                let mut labels = existing.metadata.labels.clone().unwrap_or_default();
+                labels.extend(obj.metadata.labels.take().unwrap_or_default());
+                obj.metadata.labels = Some(labels);
+                obj.metadata.managed_fields = existing.metadata.managed_fields.clone();
+                obj.status = existing.status.clone();
+            }
+            stamp_as(&mut obj.metadata, TENANT_BOOTSTRAP_FIELD_MANAGER, "Apply");
+            st.namespaces.insert(name, obj);
             Ok(())
         }
 
-        async fn create_network_policy_if_absent(
-            &self,
-            ns: &str,
-            np: &NetworkPolicy,
-        ) -> Result<()> {
-            let name = np.metadata.name.clone().unwrap_or_default();
-            let mut st = self.enter("create_network_policy_if_absent", ns, &name, None, true)?;
-            st.netpols
-                .entry((ns.to_string(), name))
-                .or_insert_with(|| np.clone());
+        async fn apply_tenant_network_policy(&self, ns: &str, cnp: &DynamicObject) -> Result<()> {
+            let name = cnp.metadata.name.clone().unwrap_or_default();
+            let mut st = self.enter("apply_tenant_network_policy", ns, &name, None, true)?;
+            let mut obj = cnp.clone();
+            if let Some(existing) = st.netpols.get(&(ns.to_string(), name.clone())) {
+                obj.metadata.managed_fields = existing.metadata.managed_fields.clone();
+            }
+            stamp_as(&mut obj.metadata, TENANT_BOOTSTRAP_FIELD_MANAGER, "Apply");
+            st.netpols.insert((ns.to_string(), name), obj);
             Ok(())
         }
 
@@ -1312,13 +1373,8 @@ mod tests {
             .apply_dr_annotation("ns", "d1", "k", "v")
             .await
             .unwrap();
-        store.create_namespace(&Namespace::default()).await.unwrap();
-        store
-            .create_network_policy_if_absent("ns", &NetworkPolicy::default())
-            .await
-            .unwrap();
         let w = api.writes();
-        assert_eq!(w.len(), 5);
+        assert_eq!(w.len(), 3);
         for r in &w {
             assert!(r.query.contains("fieldManager=nest-svc-storage"), "{r:?}");
         }
@@ -1487,33 +1543,112 @@ mod tests {
         ));
     }
 
+    /// A tenant Namespace named `n` for the bootstrap-apply tests.
+    fn tenant_ns(n: &str) -> Namespace {
+        Namespace {
+            metadata: ObjectMeta {
+                name: Some(n.into()),
+                ..ObjectMeta::default()
+            },
+            ..Namespace::default()
+        }
+    }
+
+    /// A minimal `CiliumNetworkPolicy` named `p` in `ns`.
+    fn cnp(ns: &str, p: &str) -> DynamicObject {
+        DynamicObject {
+            types: None,
+            metadata: ObjectMeta {
+                name: Some(p.into()),
+                namespace: Some(ns.into()),
+                ..ObjectMeta::default()
+            },
+            data: json!({"spec": {"endpointSelector": {}}}),
+        }
+    }
+
     #[tokio::test]
-    async fn create_409_is_ok_and_other_errors_propagate() {
+    async fn tenant_bootstrap_applies_under_dedicated_manager_never_forced() {
         let api = MockApi::ok_all();
-        api.script(
-            "POST",
-            "/namespaces",
-            409,
-            MockApi::status_body(409, "AlreadyExists"),
-        );
         let store = KubeStore::new(api.client());
-        store.create_namespace(&Namespace::default()).await.unwrap();
         store
-            .create_network_policy_if_absent("ns", &NetworkPolicy::default())
+            .apply_tenant_namespace(&tenant_ns("t1"))
             .await
             .unwrap();
+        store
+            .apply_tenant_network_policy("t1", &cnp("t1", "nest-default-deny"))
+            .await
+            .unwrap();
+        let w = api.writes();
+        assert_eq!(w.len(), 2);
+        for r in &w {
+            assert_eq!(r.method, "PATCH", "{r:?}");
+            assert!(
+                r.query.contains("fieldManager=nest-tenant-bootstrap"),
+                "{r:?}"
+            );
+            assert!(!r.query.contains("nest-svc-storage"), "{r:?}");
+            assert!(!r.query.contains("force=true"), "{r:?}");
+        }
+        assert!(w[0].path.ends_with("/api/v1/namespaces/t1"), "{:?}", w[0]);
+        assert_eq!(w[0].body["kind"], "Namespace");
+        assert!(
+            w[1].path.ends_with(
+                "/apis/cilium.io/v2/namespaces/t1/ciliumnetworkpolicies/nest-default-deny"
+            ),
+            "{:?}",
+            w[1]
+        );
+        assert_eq!(w[1].body["apiVersion"], "cilium.io/v2");
+        assert_eq!(w[1].body["kind"], "CiliumNetworkPolicy");
+    }
+
+    #[tokio::test]
+    async fn tenant_bootstrap_409_is_ssa_conflict_and_other_errors_are_kube() {
         let api = MockApi::ok_all();
         api.script(
-            "POST",
-            "/networkpolicies",
+            "PATCH",
+            "/api/v1/namespaces/t1",
+            409,
+            MockApi::status_body(409, "Conflict"),
+        );
+        let store = KubeStore::new(api.client());
+        assert!(matches!(
+            store.apply_tenant_namespace(&tenant_ns("t1")).await,
+            Err(Error::SsaConflict { .. })
+        ));
+        let api = MockApi::ok_all();
+        api.script(
+            "PATCH",
+            "/ciliumnetworkpolicies",
             403,
             MockApi::status_body(403, "Forbidden"),
         );
         let store = KubeStore::new(api.client());
-        assert!(store
-            .create_network_policy_if_absent("ns", &NetworkPolicy::default())
-            .await
-            .is_err());
+        assert!(matches!(
+            store
+                .apply_tenant_network_policy("t1", &cnp("t1", "nest-default-deny"))
+                .await,
+            Err(Error::Kube(_))
+        ));
+        // Nameless objects are rejected before any request is made.
+        assert!(matches!(
+            store.apply_tenant_namespace(&Namespace::default()).await,
+            Err(Error::MissingName)
+        ));
+        assert!(matches!(
+            store
+                .apply_tenant_network_policy(
+                    "t1",
+                    &DynamicObject {
+                        types: None,
+                        metadata: ObjectMeta::default(),
+                        data: json!({})
+                    }
+                )
+                .await,
+            Err(Error::MissingName)
+        ));
     }
 
     #[tokio::test]
@@ -1775,23 +1910,16 @@ mod tests {
         fake.delete_secret("ns", "s1").await.unwrap();
         assert!(fake.get_pvc("ns", "p1").await.unwrap().is_none());
 
-        fake.create_namespace(&Namespace {
-            metadata: ObjectMeta {
-                name: Some("n".into()),
-                ..ObjectMeta::default()
-            },
-            ..Namespace::default()
-        })
-        .await
-        .unwrap();
+        fake.apply_tenant_namespace(&tenant_ns("n")).await.unwrap();
         assert!(fake.get_namespace("n").await.unwrap().is_some());
         fake.seed_namespace(Namespace::default());
         fake.seed_storage_class(StorageClass::default());
         fake.seed_secret(secret());
         fake.seed_object_store_user(osu());
-        fake.create_network_policy_if_absent("ns", &NetworkPolicy::default())
+        fake.apply_tenant_network_policy("ns", &cnp("ns", "p"))
             .await
             .unwrap();
+        assert!(fake.network_policy("ns", "p").is_some());
         assert!(fake.get_storage_class("nope").await.unwrap().is_none());
         assert!(fake.get_secret("ns", "s1").await.unwrap().is_some());
 

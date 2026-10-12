@@ -10,6 +10,7 @@ pub mod finalizer;
 pub mod gate;
 pub mod lease;
 pub mod lease_io;
+pub mod namespace;
 pub mod otlp;
 pub mod server;
 pub mod status;
