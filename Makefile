@@ -1,7 +1,7 @@
 # Project Template Makefile
 # This Makefile provides common development tasks for multi-language projects
 
-.PHONY: help setup dev test build clean lint format docker deploy test-k8s
+.PHONY: sync-nest-crds check-nest-crds help setup dev test build clean lint format docker deploy test-k8s
 
 # Default target
 .DEFAULT_GOAL := help
@@ -11,7 +11,7 @@ PROJECT_NAME := nest
 VERSION := $(shell cat .version 2>/dev/null || echo "development")
 DOCKER_REGISTRY := ghcr.io
 DOCKER_ORG := penguintechinc
-GO_VERSION := 1.24.2
+GO_VERSION := 1.26.10
 PYTHON_VERSION := 3.13
 NODE_VERSION := 24
 
@@ -74,7 +74,7 @@ setup-python: ## Setup - Install Python dependencies and tools
 	@python3 --version || (echo "$(RED)Python $(PYTHON_VERSION) not installed$(RESET)" && exit 1)
 	@pip install --upgrade pip
 	@pip install -r requirements.txt
-	@pip install ruff mypy pytest pytest-cov
+	@pip install black isort flake8 mypy pytest pytest-cov
 
 setup-node: ## Setup - Install Node.js dependencies and tools
 	@echo "$(BLUE)Setting up Node.js dependencies...$(RESET)"
@@ -222,7 +222,7 @@ lint-go: ## Code Quality - Run Go linting
 
 lint-python: ## Code Quality - Run Python linting
 	@echo "$(BLUE)Linting Python code...$(RESET)"
-	@ruff check .
+	@flake8 .
 	@mypy . --ignore-missing-imports
 
 lint-node: ## Code Quality - Run Node.js linting
@@ -243,8 +243,8 @@ format-go: ## Code Quality - Format Go code
 
 format-python: ## Code Quality - Format Python code
 	@echo "$(BLUE)Formatting Python code...$(RESET)"
-	@ruff check --fix .
-	@ruff format .
+	@black .
+	@isort .
 
 format-node: ## Code Quality - Format Node.js code
 	@echo "$(BLUE)Formatting Node.js code...$(RESET)"
@@ -389,11 +389,11 @@ docs-build: ## Documentation - Build documentation
 
 # Git Commands
 git-hooks-install: ## Git - Install Git hooks
-	@$(MAKE) install-hooks
+	@$(MAKE) setup-git-hooks
 
 git-hooks-test: ## Git - Test Git hooks
 	@echo "$(BLUE)Testing Git hooks...$(RESET)"
-	@pre-commit run --all-files
+	@.git/hooks/pre-commit
 	@echo "$(GREEN)Git hooks test completed$(RESET)"
 
 # Info Commands
@@ -415,3 +415,15 @@ info: ## Info - Show project information
 env: ## Info - Show environment variables
 	@echo "$(BLUE)Environment Variables:$(RESET)"
 	@env | grep -E "^(LICENSE_|POSTGRES_|REDIS_|NODE_|GIN_|PY4WEB_)" | sort
+
+sync-nest-crds: ## K8s - Copy Nest CRDs from kustomize base into the nest Helm chart crds/
+	@scripts/sync-nest-crds.sh sync
+
+check-nest-crds: ## K8s - Fail if the nest Helm chart crds/ drifted from kustomize base
+	@scripts/sync-nest-crds.sh check
+
+bootstrap-dal2alpha: ## K8s - dal2alpha out-of-band bootstrap (needs KUBE_CONTEXT=dal2alpha; dry-run unless ARGS=--apply)
+	@scripts/bootstrap-dal2alpha.sh $(ARGS)
+
+helm-deps-alpha: ## K8s - helm dependency update + alpha render sanity (CNPG operator present)
+	@scripts/helm-deps-alpha.sh
