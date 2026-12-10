@@ -48,7 +48,7 @@ async def test_public_paths_need_no_token(client: Any) -> None:
 def test_public_paths_are_exactly_the_documented_set() -> None:
     """Guard against silently widening the anonymous surface."""
     assert PUBLIC_PATHS == frozenset(
-        {"/health", "/ready", "/metrics", "/saml/metadata", "/saml/acs"}
+        {"/health", "/healthz", "/ready", "/metrics", "/saml/metadata", "/saml/acs"}
     )
 
 

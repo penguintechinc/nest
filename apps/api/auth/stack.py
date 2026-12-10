@@ -27,7 +27,7 @@ Send = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 PUBLIC_PATHS: frozenset[str] = frozenset(
-    {"/health", "/ready", "/metrics", "/saml/metadata", "/saml/acs"}
+    {"/health", "/healthz", "/ready", "/metrics", "/saml/metadata", "/saml/acs"}
 )
 
 CORS_ENV = "NEST_CORS_ORIGINS"
