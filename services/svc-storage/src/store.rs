@@ -12,7 +12,7 @@ use std::future::Future;
 use k8s_openapi::api::core::v1::{Namespace, PersistentVolumeClaim, Secret};
 use k8s_openapi::api::storage::v1::StorageClass;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kube::api::{Api, DeleteParams, DynamicObject, Patch, PatchParams};
+use kube::api::{Api, DeleteParams, DynamicObject, Patch, PatchParams, PostParams};
 use kube::core::{ApiResource, GroupVersionKind};
 use kube::Client;
 use serde::de::DeserializeOwned;
@@ -45,7 +45,7 @@ pub enum TenantQuota {
     /// No `Tenant` CR exists in the tenant's namespace: quota cannot be
     /// verified, so callers must fail closed (never treat as "not exceeded").
     Missing,
-    /// The `Tenant` CR exists and `QuotaExceeded` is not `True`.
+    /// The Tenant has an explicit False decision observing its current generation.
     Within,
     /// The `Tenant` CR reports `QuotaExceeded=True` with this message.
     Exceeded(String),
@@ -131,6 +131,8 @@ pub fn owned_by(meta: &ObjectMeta, dr_ns: &str, dr_name: &str) -> bool {
 pub trait Store: Send + Sync {
     /// Gets a Namespace.
     fn get_namespace(&self, name: &str) -> impl Future<Output = Result<Option<Namespace>>> + Send;
+    /// Creates only; an existing namespace is never adopted by this operation.
+    fn create_tenant_namespace(&self, ns: &Namespace) -> impl Future<Output = Result<()>> + Send;
     /// Server-Side-Applies a tenant Namespace under
     /// [`TENANT_BOOTSTRAP_FIELD_MANAGER`] (never forced: a conflicting field set
     /// by another manager is [`Error::SsaConflict`], not silently overwritten).
@@ -388,6 +390,19 @@ impl Store for KubeStore {
         opt(api.get_opt(name).await)
     }
 
+    async fn create_tenant_namespace(&self, ns: &Namespace) -> Result<()> {
+        Api::<Namespace>::all(self.client.clone())
+            .create(
+                &PostParams {
+                    field_manager: Some(TENANT_BOOTSTRAP_FIELD_MANAGER.into()),
+                    ..PostParams::default()
+                },
+                ns,
+            )
+            .await?;
+        Ok(())
+    }
+
     async fn apply_tenant_namespace(&self, ns: &Namespace) -> Result<()> {
         let name = ns.metadata.name.as_deref().ok_or(Error::MissingName)?;
         let api: Api<Namespace> = Api::all(self.client.clone());
@@ -507,26 +522,44 @@ impl Store for KubeStore {
         let Some(obj) = opt(api.get_opt(tenant).await)? else {
             return Ok(TenantQuota::Missing);
         };
-        let exceeded = obj
+        let unverifiable = || {
+            Error::QuotaUnverifiable(format!(
+                "Tenant {tenant} has no current, explicit quota decision"
+            ))
+        };
+        let conditions = obj
             .data
             .pointer("/status/conditions")
-            .and_then(|c| c.as_array())
-            .and_then(|conds| {
-                conds.iter().find(|c| {
-                    c.get("type").and_then(|t| t.as_str()) == Some("QuotaExceeded")
-                        && c.get("status").and_then(|s| s.as_str()) == Some("True")
-                })
-            })
-            .map(|c| {
-                c.get("message")
-                    .and_then(|m| m.as_str())
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(unverifiable)?;
+        let mut matching = conditions
+            .iter()
+            .filter(|c| c.get("type").and_then(serde_json::Value::as_str) == Some("QuotaExceeded"));
+        let condition = matching.next().ok_or_else(unverifiable)?;
+        if matching.next().is_some() {
+            return Err(unverifiable());
+        }
+        match condition.get("status").and_then(serde_json::Value::as_str) {
+            Some("True") => Ok(TenantQuota::Exceeded(
+                condition
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
                     .unwrap_or("quota exceeded")
-                    .to_string()
-            });
-        Ok(match exceeded {
-            Some(m) => TenantQuota::Exceeded(m),
-            None => TenantQuota::Within,
-        })
+                    .to_string(),
+            )),
+            Some("False")
+                if obj.metadata.generation.is_some_and(|generation| {
+                    generation > 0
+                        && condition
+                            .get("observedGeneration")
+                            .and_then(serde_json::Value::as_i64)
+                            == Some(generation)
+                }) =>
+            {
+                Ok(TenantQuota::Within)
+            }
+            _ => Err(unverifiable()),
+        }
     }
 
     async fn patch_status(
@@ -1008,6 +1041,21 @@ pub(crate) mod testing {
             Ok(st.namespaces.get(name).cloned())
         }
 
+        async fn create_tenant_namespace(&self, ns: &Namespace) -> Result<()> {
+            let name = ns.metadata.name.clone().ok_or(Error::MissingName)?;
+            let mut st = self.enter("create_tenant_namespace", "", &name, None, true)?;
+            if st.namespaces.contains_key(&name) {
+                return Err(Error::NamespaceNotReady(
+                    "namespace appeared during creation".into(),
+                ));
+            }
+            let mut obj = ns.clone();
+            obj.metadata.uid = Some(format!("uid-{name}"));
+            obj.metadata.resource_version = Some("1".into());
+            st.namespaces.insert(name, obj);
+            Ok(())
+        }
+
         async fn apply_tenant_namespace(&self, ns: &Namespace) -> Result<()> {
             let name = ns.metadata.name.clone().unwrap_or_default();
             let mut st = self.enter("apply_tenant_namespace", "", &name, None, true)?;
@@ -1034,6 +1082,8 @@ pub(crate) mod testing {
                     }
                 }
                 obj.metadata.managed_fields = existing.metadata.managed_fields.clone();
+                obj.metadata.uid = existing.metadata.uid.clone();
+                obj.metadata.resource_version = existing.metadata.resource_version.clone();
                 obj.status = existing.status.clone();
             }
             st.bootstrap_labels
@@ -1807,8 +1857,8 @@ mod tests {
             "GET",
             "/namespaces/t-ok/tenants/t-ok",
             200,
-            json!({"apiVersion":"nest.penguintech.io/v1","kind":"Tenant","metadata":{"name":"t-ok"},
-                "status":{"conditions":[{"type":"QuotaExceeded","status":"False","message":"x"}]}}),
+            json!({"apiVersion":"nest.penguintech.io/v1","kind":"Tenant","metadata":{"name":"t-ok","generation":2},
+                "status":{"conditions":[{"type":"QuotaExceeded","status":"False","observedGeneration":2,"message":"x"}]}}),
         );
         api.script(
             "GET",
@@ -1833,6 +1883,35 @@ mod tests {
         // Every lookup targeted the tenant's own namespace, never a DR namespace.
         for r in api.requests() {
             assert!(r.path.contains("/namespaces/t-"), "{r:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn quota_requires_an_explicit_current_decision_at_the_api_boundary() {
+        for conditions in [
+            json!(null),
+            json!([]),
+            json!([{"type":"QuotaExceeded","status":"Unknown","observedGeneration":2}]),
+            json!([{"type":"QuotaExceeded","status":"False","observedGeneration":1}]),
+            json!([{"type":"QuotaExceeded","status":"False"}]),
+            json!([{"type":"QuotaExceeded","status":false,"observedGeneration":2}]),
+            json!([{"type":"QuotaExceeded","status":"False","observedGeneration":2},
+                {"type":"QuotaExceeded","status":"False","observedGeneration":2}]),
+        ] {
+            let api = MockApi::ok_all();
+            api.script(
+                "GET",
+                "/namespaces/t/tenants/t",
+                200,
+                json!({"apiVersion":"nest.penguintech.io/v1","kind":"Tenant",
+                    "metadata":{"name":"t","generation":2},"status":{"conditions":conditions}}),
+            );
+            let store = KubeStore::new(api.client());
+            assert!(matches!(
+                store.tenant_quota("t").await,
+                Err(Error::QuotaUnverifiable(_))
+            ));
+            assert!(api.writes().is_empty());
         }
     }
 

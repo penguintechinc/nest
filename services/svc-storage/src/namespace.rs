@@ -6,7 +6,7 @@
 //!
 //! The Go controller skips Rust-owned types, so a tenant whose only
 //! DataResources are Rust-owned would otherwise never get a namespace. Every
-//! write here is Server-Side-Apply under the single dedicated
+//! update here is Server-Side-Apply under the single dedicated
 //! [`crate::store::TENANT_BOOTSTRAP_FIELD_MANAGER`] (distinct from the reconcile manager) so
 //! svc-streaming and svc-storage converge on one owner instead of
 //! split-braining the namespace/policy/PSA labels. Interim: issue #46 tracks
@@ -26,6 +26,10 @@ use crate::error::{Error, Result};
 use crate::store::{Store, TenantQuota};
 
 /// Label marking a namespace/policy as managed by Nest.
+pub const NAMESPACE_OWNER: &str = "nest.penguintech.io/namespace-owner";
+/// Admission-protected attestation issued only on trusted namespace creation.
+pub const NAMESPACE_OWNER_VALUE: &str = "control-plane-v1";
+
 const LABEL_MANAGED: &str = "nest.penguintech.io/managed";
 /// Label carrying the tenant ID on a tenant namespace.
 const LABEL_TENANT: &str = "nest.penguintech.io/tenant";
@@ -71,14 +75,20 @@ fn validate_tenant(tenant: &str, reserved: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// True only when `ns` carries proof it is the Nest-managed namespace of
-/// `tenant`: `managed=="true"` AND the tenant label equals `tenant`. The Go
-/// controller stamps exactly these labels on namespaces it creates.
+/// Requires the admission-protected control-plane attestation as well as tenant
+/// labels. Legacy Go labels alone are not ownership proof. The admission policy
+/// is a deployment prerequisite: metadata alone cannot authenticate its writer.
 fn owned_by_tenant(ns: &Namespace, tenant: &str) -> bool {
     let Some(l) = ns.metadata.labels.as_ref() else {
         return false;
     };
-    l.get(LABEL_MANAGED).map(String::as_str) == Some("true")
+    ns.metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(NAMESPACE_OWNER))
+        .map(String::as_str)
+        == Some(NAMESPACE_OWNER_VALUE)
+        && l.get(LABEL_MANAGED).map(String::as_str) == Some("true")
         && l.get(LABEL_TENANT).map(String::as_str) == Some(tenant)
 }
 
@@ -98,6 +108,10 @@ pub fn build_namespace(tenant: &str) -> Namespace {
         metadata: ObjectMeta {
             name: Some(tenant.into()),
             labels: Some(labels),
+            annotations: Some(BTreeMap::from([(
+                NAMESPACE_OWNER.into(),
+                NAMESPACE_OWNER_VALUE.into(),
+            )])),
             ..ObjectMeta::default()
         },
         ..Namespace::default()
@@ -168,13 +182,14 @@ pub fn build_default_deny(ns: &str) -> DynamicObject {
 /// idempotently. Fails closed at every step:
 /// 1. the ID must be a valid, non-reserved namespace name;
 /// 2. an EXISTING namespace must prove it is this tenant's Nest-managed
-///    namespace (`managed=true` + `tenant=<tenant>`), else
+///    namespace (admission-protected attestation plus matching tenant labels), else
 ///    [`Error::NamespaceNotOwned`] (permanent) and NOTHING is applied — this
 ///    blocks a hostile `spec.tenant=<victim ns>` from locking down or
 ///    relabelling a foreign namespace (non-forced SSA alone cannot, since
 ///    unset/equal fields adopt silently);
 /// 3. a Terminating namespace is [`Error::NamespaceNotReady`] (transient);
-/// 4. the Namespace (labels + PSA) is Server-Side-Applied under
+/// 4. absent namespaces are POST-created (AlreadyExists fails); existing
+///    Namespace updates carry UID/resourceVersion preconditions and are applied under
 ///    [`crate::store::TENANT_BOOTSTRAP_FIELD_MANAGER`], never forced (conflict
 ///    => [`Error::SsaConflict`]);
 /// 5. the default-deny `CiliumNetworkPolicy` is applied; ANY failure (e.g. the
@@ -182,6 +197,7 @@ pub fn build_default_deny(ns: &str) -> DynamicObject {
 ///    (transient, requeue) so no data is provisioned without isolation.
 pub async fn ensure_tenant<S: Store>(tenant: &str, store: &S, reserved: &[String]) -> Result<()> {
     validate_tenant(tenant, reserved)?;
+    let mut desired = build_namespace(tenant);
     if let Some(existing) = store.get_namespace(tenant).await? {
         if !owned_by_tenant(&existing, tenant) {
             tracing::error!(
@@ -190,7 +206,7 @@ pub async fn ensure_tenant<S: Store>(tenant: &str, store: &S, reserved: &[String
             );
             return Err(Error::NamespaceNotOwned(format!(
                 "namespace {tenant} exists but is not a Nest-managed namespace for tenant \
-                 {tenant} (needs labels {LABEL_MANAGED}=true and {LABEL_TENANT}={tenant})"
+                 {tenant} (needs control-plane attestation and matching tenant labels)"
             )));
         }
         let terminating = existing.metadata.deletion_timestamp.is_some()
@@ -200,10 +216,19 @@ pub async fn ensure_tenant<S: Store>(tenant: &str, store: &S, reserved: &[String
                 "namespace {tenant} is terminating"
             )));
         }
+        desired.metadata.uid = existing.metadata.uid;
+        desired.metadata.resource_version = existing.metadata.resource_version;
+        if desired.metadata.uid.is_none() || desired.metadata.resource_version.is_none() {
+            return Err(Error::NamespaceNotReady(format!(
+                "namespace {tenant} lacks API identity"
+            )));
+        }
+        store.apply_tenant_namespace(&desired).await?;
+    } else {
+        // POST must not adopt a namespace created between the read and write.
+        // AlreadyExists propagates and the next reconciliation reauthorizes it.
+        store.create_tenant_namespace(&desired).await?;
     }
-    store
-        .apply_tenant_namespace(&build_namespace(tenant))
-        .await?;
     if let Err(e) = store
         .apply_tenant_network_policy(tenant, &build_default_deny(tenant))
         .await
@@ -220,7 +245,8 @@ pub async fn ensure_tenant<S: Store>(tenant: &str, store: &S, reserved: &[String
     Ok(())
 }
 
-/// Quota gate, read from the tenant's OWN namespace. `QuotaExceeded=True` is
+/// Quota gate, read from the tenant's OWN namespace. Only a current explicit
+/// False quota condition permits provisioning. `QuotaExceeded=True` is
 /// [`Error::QuotaExceeded`] (permanent); a missing `Tenant` CR is
 /// [`Error::QuotaUnverifiable`] (transient, fail closed — never "not
 /// exceeded"); a lookup failure propagates.
@@ -264,6 +290,12 @@ mod tests {
         s.seed_namespace(Namespace {
             metadata: ObjectMeta {
                 name: Some(name.into()),
+                uid: Some("namespace-uid".into()),
+                resource_version: Some("1".into()),
+                annotations: Some(BTreeMap::from([(
+                    NAMESPACE_OWNER.into(),
+                    NAMESPACE_OWNER_VALUE.into(),
+                )])),
                 labels: Some(
                     labels
                         .iter()
@@ -314,17 +346,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_write_is_ssa_under_the_dedicated_bootstrap_manager() {
+    async fn namespace_create_and_policy_apply_use_the_dedicated_bootstrap_manager() {
         let s = FakeStore::new();
         ensure_tenant("t1", &s, &res()).await.unwrap();
         let kinds: Vec<_> = s.writes().iter().map(|w| w.kind).collect();
         assert_eq!(
             kinds,
-            ["apply_tenant_namespace", "apply_tenant_network_policy"]
+            ["create_tenant_namespace", "apply_tenant_network_policy"]
         );
         let ns = s.namespace("t1").unwrap();
         let np = s.network_policy("t1", "nest-default-deny").unwrap();
-        assert_eq!(manager_entries(&ns.metadata, "nest-tenant-bootstrap"), 1);
+        assert_eq!(manager_entries(&ns.metadata, "nest-tenant-bootstrap"), 0);
         assert_eq!(manager_entries(&np.metadata, "nest-tenant-bootstrap"), 1);
         // Never the reconcile manager.
         assert_eq!(manager_entries(&ns.metadata, "nest-svc-storage"), 0);
@@ -369,6 +401,73 @@ mod tests {
             manager_entries(&second.metadata, "nest-tenant-bootstrap"),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn legacy_labels_alone_are_not_control_plane_attestation() {
+        let s = FakeStore::new();
+        let mut ns = build_namespace("t1");
+        ns.metadata.annotations = None;
+        s.seed_namespace(ns);
+        assert!(matches!(
+            ensure_tenant("t1", &s, &res()).await,
+            Err(Error::NamespaceNotOwned(_))
+        ));
+        assert!(s.writes().is_empty());
+    }
+
+    #[tokio::test]
+    async fn api_create_race_does_not_apply_to_the_winner() {
+        use crate::store::{testing::MockApi, KubeStore};
+        let api = MockApi::ok_all();
+        api.script(
+            "GET",
+            "/namespaces/t1",
+            404,
+            MockApi::status_body(404, "NotFound"),
+        );
+        api.script(
+            "POST",
+            "/namespaces",
+            409,
+            MockApi::status_body(409, "AlreadyExists"),
+        );
+        let store = KubeStore::new(api.client());
+        assert!(ensure_tenant("t1", &store, &res()).await.is_err());
+        let writes = api.writes();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].method, "POST");
+        assert_eq!(
+            writes[0].body["metadata"]["annotations"][NAMESPACE_OWNER],
+            NAMESPACE_OWNER_VALUE
+        );
+    }
+
+    #[tokio::test]
+    async fn api_existing_namespace_update_carries_identity_preconditions() {
+        use crate::store::{testing::MockApi, KubeStore};
+        let api = MockApi::ok_all();
+        let mut ns = build_namespace("t1");
+        ns.metadata.uid = Some("original-uid".into());
+        ns.metadata.resource_version = Some("42".into());
+        api.script(
+            "GET",
+            "/namespaces/t1",
+            200,
+            serde_json::to_value(ns).unwrap(),
+        );
+        api.script(
+            "PATCH",
+            "/namespaces/t1",
+            409,
+            MockApi::status_body(409, "Conflict"),
+        );
+        let store = KubeStore::new(api.client());
+        assert!(ensure_tenant("t1", &store, &res()).await.is_err());
+        let writes = api.writes();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].body["metadata"]["uid"], "original-uid");
+        assert_eq!(writes[0].body["metadata"]["resourceVersion"], "42");
     }
 
     #[tokio::test]
@@ -475,6 +574,12 @@ mod tests {
         s.seed_namespace(Namespace {
             metadata: ObjectMeta {
                 name: Some("t1".into()),
+                uid: Some("namespace-uid".into()),
+                resource_version: Some("1".into()),
+                annotations: Some(BTreeMap::from([(
+                    NAMESPACE_OWNER.into(),
+                    NAMESPACE_OWNER_VALUE.into(),
+                )])),
                 labels: Some(
                     OWN.iter()
                         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -521,7 +626,7 @@ mod tests {
     async fn namespace_apply_failure_is_fatal_and_skips_the_policy() {
         let s = FakeStore::new();
         s.fail_next_on(
-            "apply_tenant_namespace",
+            "create_tenant_namespace",
             Error::SsaConflict {
                 kind: "Namespace".into(),
                 name: "t1".into(),
