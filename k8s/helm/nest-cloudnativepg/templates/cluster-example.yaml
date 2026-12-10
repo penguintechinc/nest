@@ -17,6 +17,10 @@ spec:
   postgresql:
     parameters:
       {{- toYaml .Values.exampleCluster.postgresql.parameters | nindent 6 }}
+    {{- if .Values.exampleCluster.postgresql.pg_hba }}
+    pg_hba:
+      {{- toYaml .Values.exampleCluster.postgresql.pg_hba | nindent 6 }}
+    {{- end }}
   affinity:
     podAntiAffinityType: required
     topologyKey: kubernetes.io/hostname

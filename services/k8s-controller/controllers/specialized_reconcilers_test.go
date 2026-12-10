@@ -4361,3 +4361,108 @@ func TestDarkDrive_ForeignFS_EraseConfirmed_Adopted(t *testing.T) {
 		t.Fatalf("Reconcile(foreign-fs erase confirmed) error = %v", err)
 	}
 }
+
+func TestPostgres_Cluster_SCRAMEnforcement(t *testing.T) {
+	testCases := []struct {
+		name        string
+		drType      string
+		clusterFunc func(dr *nestv1.DataResource) (string, string)
+	}{
+		{
+			name:   "postgres",
+			drType: "postgres",
+			clusterFunc: func(dr *nestv1.DataResource) (string, string) {
+				return postgresClusterName(dr), postgresNamespace(dr)
+			},
+		},
+		{
+			name:   "vector",
+			drType: "vector",
+			clusterFunc: func(dr *nestv1.DataResource) (string, string) {
+				return vectorClusterName(dr), dr.Spec.Tenant
+			},
+		},
+		{
+			name:   "iceberg",
+			drType: "lakehouse/iceberg",
+			clusterFunc: func(dr *nestv1.DataResource) (string, string) {
+				return icebergPGClusterName(dr), dr.Spec.Tenant
+			},
+		},
+		{
+			name:   "ferretdb",
+			drType: "rockfs",
+			clusterFunc: func(dr *nestv1.DataResource) (string, string) {
+				return ferretdbPGClusterName(dr), dr.Spec.Tenant
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dr := newDR("scram-"+tc.name, "tenant-"+tc.name, tc.drType)
+			r, ctx := reconcilerFor(t, dr)
+			if _, err := r.Reconcile(ctx, reqFor(dr)); err != nil {
+				t.Fatalf("Reconcile() error = %v", err)
+			}
+
+			cName, cNs := tc.clusterFunc(dr)
+			cluster := &unstructured.Unstructured{}
+			cluster.SetGroupVersionKind(schema.GroupVersionKind{
+				Group:   "postgresql.cnpg.io",
+				Version: "v1",
+				Kind:    "Cluster",
+			})
+			if err := r.Client.Get(ctx, client.ObjectKey{Name: cName, Namespace: cNs}, cluster); err != nil {
+				t.Fatalf("Get(Cluster %s/%s) error = %v", cNs, cName, err)
+			}
+
+			spec, ok := cluster.Object["spec"].(map[string]interface{})
+			if !ok {
+				t.Fatalf("spec missing or invalid")
+			}
+			pgSpec, ok := spec["postgresql"].(map[string]interface{})
+			if !ok {
+				t.Fatalf("spec.postgresql missing or invalid")
+			}
+
+			// Verify parameters.password_encryption == scram-sha-256
+			params, ok := pgSpec["parameters"].(map[string]interface{})
+			if !ok {
+				t.Fatalf("spec.postgresql.parameters missing")
+			}
+			if enc, ok := params["password_encryption"].(string); !ok || enc != "scram-sha-256" {
+				t.Errorf("password_encryption = %v, want scram-sha-256", params["password_encryption"])
+			}
+
+			// Verify pg_hba requires scram-sha-256 and forbids md5/trust
+			hba, ok := pgSpec["pg_hba"].([]interface{})
+			if !ok || len(hba) == 0 {
+				t.Fatalf("spec.postgresql.pg_hba missing or empty")
+			}
+			foundV4 := false
+			foundV6 := false
+			for _, entry := range hba {
+				line, _ := entry.(string)
+				if strings.Contains(line, "md5") {
+					t.Errorf("pg_hba contains insecure md5 auth: %s", line)
+				}
+				if strings.Contains(line, "trust") {
+					t.Errorf("pg_hba contains insecure trust auth: %s", line)
+				}
+				if strings.Contains(line, "0.0.0.0/0 scram-sha-256") {
+					foundV4 = true
+				}
+				if strings.Contains(line, "::0/0 scram-sha-256") {
+					foundV6 = true
+				}
+			}
+			if !foundV4 {
+				t.Errorf("pg_hba missing IPv4 scram-sha-256 rule")
+			}
+			if !foundV6 {
+				t.Errorf("pg_hba missing IPv6 scram-sha-256 rule")
+			}
+		})
+	}
+}

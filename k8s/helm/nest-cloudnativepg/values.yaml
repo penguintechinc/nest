@@ -64,6 +64,10 @@ exampleCluster:
     parameters:
       max_connections: "200"
       shared_buffers: 256MB
+      password_encryption: "scram-sha-256"
+    pg_hba:
+      - "hostssl all all 0.0.0.0/0 scram-sha-256"
+      - "hostssl all all ::0/0 scram-sha-256"
   backup:
     enabled: true
     retentionPolicy: "30d"
@@ -81,4 +85,3 @@ exampleCluster:
       enabled: true
       # CNPG ScheduledBackup uses a 6-field cron (seconds first): daily at 03:00:00
       schedule: "0 0 3 * * *"
-

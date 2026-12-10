@@ -123,8 +123,12 @@ func (r *DataResourceReconciler) reconcileIcebergPostgres(ctx context.Context, d
 					"size": "10Gi",
 				},
 				"postgresql": map[string]interface{}{
+					"parameters": map[string]interface{}{
+						"password_encryption": "scram-sha-256",
+					},
 					"pg_hba": []interface{}{
 						"hostssl all all 0.0.0.0/0 scram-sha-256",
+						"hostssl all all ::0/0 scram-sha-256",
 					},
 				},
 				"bootstrap": map[string]interface{}{
