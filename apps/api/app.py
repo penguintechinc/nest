@@ -1,5 +1,6 @@
 """Quart application factory and route registration."""
 
+import os
 import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -44,8 +45,21 @@ from handlers.import_handler import (
     restore_data_resource,
     snapshot_data_resource,
 )
+from handlers.webhooks import (
+    create_webhook,
+    delete_webhook,
+    get_webhook,
+    list_webhooks,
+    test_webhook,
+    update_webhook,
+)
 from store import MemoryStore, Store
 from telemetry import configure_telemetry
+from webhooks.crd_store import (
+    K8sWebhookStore,
+    MemoryWebhookStore,
+    WebhookStore,
+)
 
 from k8s.repository import CrdRepository
 
@@ -75,6 +89,7 @@ def create_app(
     repo: CrdRepository | None = None,
     limiter: RateLimiter | None = None,
     rp: Any | None = None,
+    webhook_store: WebhookStore | None = None,
 ) -> Quart:
     """Create and configure the Quart application.
 
@@ -84,12 +99,20 @@ def create_app(
         limiter: Rate limiter for the ASGI layer (wired in Task 9).
         rp: Token verifier exposing ``async verify_token(raw) -> Mapping``; defaults to the
             env-configured ``HardenedRP``.
+        webhook_store: Persistence backend for WebhookSubscriptions.
     """
     # No static route: every URL on this service is authenticated API surface.
     app = Quart(__name__, static_folder=None)
 
     if store is None:
         store = MemoryStore()
+    if webhook_store is None:
+        if os.environ.get("WEBHOOK_STORE_BACKEND", "").lower() == "k8s":
+            webhook_store = K8sWebhookStore(
+                namespace=os.environ.get("WEBHOOK_CRD_NAMESPACE", "nest")
+            )
+        else:
+            webhook_store = MemoryWebhookStore()
 
     # Store instance accessible in handlers
     app.config["STORE"] = store
@@ -425,6 +448,45 @@ def create_app(
     async def anomalies(tenant_id: str):
         """Return current anomalies for a tenant's DataResources."""
         return await list_anomalies(tenant_id)
+
+    # Outbound webhook subscription CRUD
+    @app.route("/api/v1/tenants/<tenant_id>/webhooks", methods=["GET"])
+    @require_scope("webhooks:read")
+    async def list_webhooks_route(tenant_id: str):
+        """List WebhookSubscriptions for a tenant."""
+        return await list_webhooks(webhook_store)
+
+    @app.route("/api/v1/tenants/<tenant_id>/webhooks", methods=["POST"])
+    @require_scope("webhooks:write")
+    async def create_webhook_route(tenant_id: str):
+        """Create a WebhookSubscription."""
+        return await create_webhook(webhook_store)
+
+    @app.route("/api/v1/tenants/<tenant_id>/webhooks/<webhook_id>", methods=["GET"])
+    @require_scope("webhooks:read")
+    async def get_webhook_route(tenant_id: str, webhook_id: str):
+        """Get a WebhookSubscription."""
+        return await get_webhook(webhook_store, webhook_id)
+
+    @app.route("/api/v1/tenants/<tenant_id>/webhooks/<webhook_id>", methods=["PATCH"])
+    @require_scope("webhooks:write")
+    async def update_webhook_route(tenant_id: str, webhook_id: str):
+        """Update a WebhookSubscription."""
+        return await update_webhook(webhook_store, webhook_id)
+
+    @app.route("/api/v1/tenants/<tenant_id>/webhooks/<webhook_id>", methods=["DELETE"])
+    @require_scope("webhooks:delete")
+    async def delete_webhook_route(tenant_id: str, webhook_id: str):
+        """Delete a WebhookSubscription."""
+        return await delete_webhook(webhook_store, webhook_id)
+
+    @app.route(
+        "/api/v1/tenants/<tenant_id>/webhooks/<webhook_id>/test", methods=["POST"]
+    )
+    @require_scope("webhooks:write")
+    async def test_webhook_route(tenant_id: str, webhook_id: str):
+        """Send a test webhook event."""
+        return await test_webhook(webhook_store, webhook_id)
 
     if rp is None:
         rp = AsgiClaimsAdapter(HardenedRP.from_env())

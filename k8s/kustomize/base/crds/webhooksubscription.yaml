@@ -27,6 +27,9 @@ spec:
             type: object
             required: [url, tenant, events]
             properties:
+              publicId:
+                type: string
+                description: "Immutable UUID exposed by the REST API"
               url:
                 type: string
                 description: "Webhook delivery endpoint"
@@ -41,6 +44,10 @@ spec:
               secretRef:
                 type: string
                 description: "References HMAC signing key secret"
+              enabled:
+                type: boolean
+                default: true
+                description: "Whether webhook deliveries are enabled"
           status:
             type: object
             properties:
@@ -55,3 +62,6 @@ spec:
               state:
                 type: string
                 enum: [active, suspended]
+              lastError:
+                type: string
+                description: "Most recent delivery failure summary"
