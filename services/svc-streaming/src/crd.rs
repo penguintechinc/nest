@@ -160,7 +160,7 @@ spec:
     #[test]
     fn deserializes_sample_valkey_stream_yaml() {
         let resource: DataResource =
-            serde_yaml_ng::from_str(SAMPLE_YAML).expect("sample YAML should deserialize");
+            serde_saphyr::from_str(SAMPLE_YAML).expect("sample YAML should deserialize");
 
         assert_eq!(resource.spec.r#type, "valkey-stream");
         assert_eq!(resource.spec.category, Some("streaming".to_string()));

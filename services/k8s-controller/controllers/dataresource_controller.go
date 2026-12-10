@@ -139,6 +139,21 @@ func (r *DataResourceReconciler) reconcileCreate(ctx context.Context, dr *nestv1
 		}
 	}
 
+	// Defense in depth: the CRD CEL rejects type/category mismatches at
+	// admission, but a CR can be written by a client that bypasses admission
+	// plugins, so re-validate here before provisioning anything. This runs
+	// ahead of the external-origination branch so externally-originated
+	// resources get the same controller-side validation.
+	if dr.Spec.Category != "" {
+		if cat, ok := nestv1.CategoryForType(dr.Spec.Type); !ok || cat != dr.Spec.Category {
+			err := fmt.Errorf("type %q is not a member of category %q", dr.Spec.Type, dr.Spec.Category)
+			logger.Error(err, "type/category validation failed")
+			r.setPhase(dr, nestv1.PhaseFailed, err.Error())
+			_ = r.Status().Update(ctx, dr)
+			return ctrl.Result{}, err
+		}
+	}
+
 	// Handle external resources first
 	if dr.Spec.Origination == nestv1.OriginationExternal {
 		if err := r.reconcileExternal(ctx, dr); err != nil {
@@ -154,25 +169,21 @@ func (r *DataResourceReconciler) reconcileCreate(ctx context.Context, dr *nestv1
 		return ctrl.Result{}, nil
 	}
 
-	// Defense in depth: the CRD CEL rejects type/category mismatches at
-	// admission, but a CR can be written by a client that bypasses admission
-	// plugins, so re-validate here before provisioning anything.
-	if dr.Spec.Category != "" {
-		if cat, ok := nestv1.CategoryForType(dr.Spec.Type); !ok || cat != dr.Spec.Category {
-			dr.Status.Phase = nestv1.PhaseFailed
-			meta.SetStatusCondition(&dr.Status.Conditions, metav1.Condition{
-				Type:    "Validated",
-				Status:  metav1.ConditionFalse,
-				Reason:  "TypeCategoryMismatch",
-				Message: fmt.Sprintf("type %q is not a member of category %q", dr.Spec.Type, dr.Spec.Category),
-			})
-			if uerr := r.Status().Update(ctx, dr); uerr != nil {
-				return ctrl.Result{}, uerr
-			}
-			return ctrl.Result{}, fmt.Errorf("type %q not in category %q", dr.Spec.Type, dr.Spec.Category)
+	// Handle imported (adopted, pre-existing) resources before the provisioning
+	// dispatch below. Without this branch an imported resource falls through to
+	// the engine switch and provisions a NEW in-cluster cluster — the exact
+	// opposite of adopting the caller's existing one.
+	if dr.Spec.Origination == nestv1.OriginationImported {
+		if err := r.reconcileImported(ctx, dr); err != nil {
+			logger.Error(err, "imported adoption failed")
+			r.setPhase(dr, nestv1.PhaseFailed, err.Error())
+			_ = r.Status().Update(ctx, dr)
+			return ctrl.Result{}, err
 		}
+		// Re-probe periodically: an adopted resource's health changes without
+		// any spec change to trigger a watch event.
+		return ctrl.Result{RequeueAfter: importedHealthInterval}, nil
 	}
-
 	// Dispatch to engine-specific provisioner
 	var err error
 	switch dr.Spec.Type {
@@ -237,6 +248,18 @@ func (r *DataResourceReconciler) reconcileDelete(ctx context.Context, dr *nestv1
 			return ctrl.Result{}, err
 		}
 		// Only remove finalizer after successful cleanup
+		dr.Finalizers = removeString(dr.Finalizers, "nest.penguintech.io/dataresource")
+		return ctrl.Result{}, r.Update(ctx, dr)
+	}
+
+	// Imported resources are adopted, not owned. Deleting the DataResource must
+	// release Nest's reference and nothing more — the caller's database keeps
+	// running. Falling through to the engine delete handlers below would be
+	// only accidentally safe (the in-cluster object happens not to exist), so
+	// return explicitly rather than relying on that.
+	if dr.Spec.Origination == nestv1.OriginationImported {
+		logger.Info("releasing imported DataResource; external resource is left untouched",
+			"name", dr.Name, "type", dr.Spec.Type)
 		dr.Finalizers = removeString(dr.Finalizers, "nest.penguintech.io/dataresource")
 		return ctrl.Result{}, r.Update(ctx, dr)
 	}

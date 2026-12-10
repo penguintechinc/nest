@@ -20,6 +20,8 @@ ignore = []
 allow = [
     "MIT",
     "Apache-2.0",
+    # OSI-approved + FSF Free/Libre; build-dep of `psm` -> `pest` -> `kube-client` (ar_archive_writer).
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",

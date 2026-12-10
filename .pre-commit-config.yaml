@@ -16,9 +16,7 @@ repos:
         args: [--allow-multiple-documents]
         # Helm chart templates are Go-template source, not plain YAML (e.g.
         # a bare `{{- if ... -}}` guard on line 1 is not valid YAML syntax
-        # on its own) — generic YAML parsing always false-positives on them.
-        # `helm lint`/`helm template` are the correct validators and are run
-        # for every chart; see k8s-manifest-builder agent verification step.
+        # on its own) — gated by the helm-lint hook below instead.
         exclude: ^k8s/helm/.*/templates/
       - id: check-json
       - id: check-executables-have-shebangs
@@ -58,10 +56,17 @@ repos:
       - id: actionlint
 
   # ── Go ─────────────────────────────────────────────────────────────────────
-  - repo: https://github.com/golangci/golangci-lint
-    rev: v1.62.2
+  # Local docker hook: the upstream `language: golang` hook builds with the host
+  # go (1.25), which cannot load a go1.26 module. Image pinned by digest (v2.15.0, built go1.27.0).
+  - repo: local
     hooks:
       - id: golangci-lint
+        name: golangci-lint
+        entry: scripts/hooks/golangci-lint-docker.sh
+        language: system
+        types: [go]
+        require_serial: true
+        pass_filenames: false
 
   # ── Node / TypeScript ────────────────────────────────────────────────────────
   - repo: local
@@ -78,6 +83,12 @@ repos:
         language: system
         files: \.(js|jsx|ts|tsx|json|css|md)$
         exclude: ^(.*/)?node_modules/
+      - id: helm-lint
+        name: helm lint (all charts)
+        entry: scripts/helm-lint.sh
+        language: script
+        pass_filenames: false
+        files: ^k8s/helm/
 
   # ── Security (pre-push — heavier, keeps commits fast) ──────────────────────
   - repo: https://github.com/PyCQA/bandit
@@ -87,6 +98,9 @@ repos:
         # Test files legitimately use asserts (B101) and fixture credentials
         # (B105/B106); bandit scans application code, not tests.
         exclude: '(^|/)(tests|tests_workers)/|(^|/)(conftest|test_[^/]+)\.py$'
+        # Match the CI gate (ci.yml bandit step) so local pre-push and CI agree;
+        # without a threshold the hook over-flags low-severity noise (B104/B310).
+        args: [--severity-level, high, --confidence-level, high]
         stages: [pre-push]
 
   - repo: local
@@ -99,9 +113,9 @@ repos:
         stages: [pre-push]
 
       - id: govulncheck
-        name: govulncheck (root module)
-        entry: bash -c 'go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...'
-        language: system
+        name: govulncheck (root, db-proxy, k8s-controller; docker)
+        entry: scripts/hooks/govulncheck-docker.sh
+        language: script
         pass_filenames: false
         files: \.go$
         stages: [pre-push]

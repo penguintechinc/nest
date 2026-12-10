@@ -34,9 +34,9 @@ tracing-opentelemetry = "=0.34.0"
 getrandom = "0.4.3"
 
 [dev-dependencies]
-# serde_yaml is deprecated/archived upstream; serde_yaml_ng is the
-# community-maintained drop-in fork — test-only (YAML fixture parsing).
-serde_yaml_ng = "0.10.0"
+# Safe-Rust YAML parser (replaces serde_yaml_ng / unmaintained unsafe-libyaml,
+# RUSTSEC-2024-0449) — test-only (YAML fixture parsing).
+serde-saphyr = "0.0.29"
 # Fake FlagProvider/TierProvider impls in gate.rs/reconcile.rs tests return
 # anyhow::Result, matching nest_gating's trait signatures — test-only.
 anyhow = { workspace = true }
