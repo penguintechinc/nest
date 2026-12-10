@@ -314,7 +314,7 @@ def instrument_asgi(app: ASGIApp) -> ASGIApp:
 
     def span_details(scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         """Name server spans by method only until the route template is known."""
-        return str(scope.get("method") or "HTTP"), {}
+        return metrics.normalize_method(str(scope.get("method") or "")), {}
 
     instrumented = OpenTelemetryMiddleware(
         _RestoreScope(app),
@@ -322,6 +322,12 @@ def instrument_asgi(app: ASGIApp) -> ASGIApp:
         tracer_provider=handles.tracer_provider,
         meter_provider=NoOpMeterProvider(),
         exclude_spans=["receive", "send"],
+        # Disable header capture, including environment wildcards: arbitrary
+        # header names AND values can carry secrets. Empty lists fall back to
+        # SDK environment settings, so use explicit never-matching patterns.
+        http_capture_headers_server_request=["(?!)"],
+        http_capture_headers_server_response=["(?!)"],
+        http_capture_headers_sanitize_fields=[".*"],
     )
     return _RedactScopeForSpans(cast(ASGIApp, instrumented))
 

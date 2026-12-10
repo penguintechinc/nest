@@ -315,6 +315,109 @@ async def test_method_label_is_bounded(sinks: Sinks) -> None:
     )
 
 
+async def test_configured_header_capture_cannot_export_secrets(
+    sinks: Sinks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise real SDK capture while preserving original headers for the app.
+
+    Even permissive operator capture settings must redact both directions.
+    """
+    from obs.asgi import RequestMetricsMiddleware
+
+    monkeypatch.setenv("OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST", ".*")
+    monkeypatch.setenv(
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_RESPONSE", ".*"
+    )
+    monkeypatch.setenv(
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS", "unrelated"
+    )
+    headers = [
+        (b"authorization", b"Bearer synthetic-secret"),
+        (b"x-forwarded-for", b"203.0.113.9"),
+        (b"x-secret-in-header-name", b"name-value"),
+    ]
+
+    async def downstream(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        """Assert authentication sees the real request, then emit a sensitive cookie."""
+        assert scope["headers"] == headers
+        assert scope["path"] == "/tenants/t1"
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"set-cookie", b"session=response-secret")],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
+    async def receive() -> dict[str, Any]:
+        """Supply the empty request body to the real ASGI wrapper."""
+        return {"type": "http.request", "body": b""}
+
+    sent: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        """Capture the unmodified client response after instrumentation."""
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "scheme": "http",
+        "method": "GET",
+        "path": "/tenants/t1",
+        "raw_path": b"/tenants/t1",
+        "query_string": b"",
+        "headers": headers,
+        "server": ("localhost", 80),
+        "client": ("203.0.113.9", 123),
+        "state": {},
+    }
+    await otel.instrument_asgi(RequestMetricsMiddleware(downstream))(
+        scope, receive, send
+    )
+    spans = sinks.spans.get_finished_spans()
+    assert len(spans) == 1
+    attrs = dict(spans[0].attributes or {})
+    assert not any(".header." in key for key in attrs)
+    assert sent[0]["headers"] == [(b"set-cookie", b"session=response-secret")]
+    for secret in (
+        "synthetic-secret",
+        "203.0.113.9",
+        "response-secret",
+        "secret_in_header_name",
+    ):
+        assert secret not in str(attrs)
+
+
+async def test_initial_span_name_normalizes_method_without_response(
+    sinks: Sinks,
+) -> None:
+    """An app failure before response.start cannot retain an arbitrary method name."""
+
+    async def downstream(scope: Any, receive: Any, send: Any) -> None:
+        """Fail before any response reaches request-metrics naming."""
+        raise RuntimeError("failed before response")
+
+    async def unused() -> None:
+        """No receive or send calls should occur before the deliberate failure."""
+        raise AssertionError("unexpected ASGI IO")
+
+    scope = {
+        "type": "http",
+        "method": "ATTACKER-METHOD",
+        "path": "/",
+        "headers": [],
+        "scheme": "http",
+        "server": ("localhost", 80),
+    }
+    with pytest.raises(RuntimeError, match="failed before response"):
+        await otel.instrument_asgi(downstream)(scope, unused, unused)
+    spans = sinks.spans.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "OTHER"
+
+
 def test_metric_labels_are_bounded_enums(sinks: Sinks) -> None:
     """auth_denied reason and upstream kind outside the allowed sets collapse to 'other'."""
     metrics.auth_denied("attacker-" + "x" * 50)
