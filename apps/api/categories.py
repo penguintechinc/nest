@@ -34,3 +34,30 @@ def all_types() -> frozenset[str]:
     the categories.yaml SSOT (see test_categories_sync.py).
     """
     return frozenset(_TYPE_TO_CATEGORY.keys())
+
+
+# Cloud-native storage types: always origination=external (no in-cluster
+# reconciler exists for them). Mirrors apis/v1/storage_types.go
+# CloudStorageTypes; drift-tested in tests/test_categories_sync.py.
+CLOUD_STORAGE_TYPES: frozenset[str] = frozenset(
+    {
+        "ebs",
+        "azure-disk",
+        "gcp-disk",
+        "s3",
+        "gcs",
+        "azure-blob",
+        "do-spaces",
+        "do-volume",
+        "vultr-object",
+        "vultr-block",
+        "linode-object",
+        "linode-block",
+        "s3-compat",
+    }
+)
+
+
+def is_cloud_storage_type(engine_type: str) -> bool:
+    """Return True if ``engine_type`` is a cloud-native (external-only) type."""
+    return engine_type in CLOUD_STORAGE_TYPES

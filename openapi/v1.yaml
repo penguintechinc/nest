@@ -831,11 +831,24 @@ components:
           vector,
           rockfs,
           object,
+          s3,
+          gcs,
+          azure-blob,
+          do-spaces,
+          vultr-object,
+          linode-object,
+          s3-compat,
           pvc/block,
           pvc/file,
           nfs,
           iscsi,
           filesystem,
+          ebs,
+          azure-disk,
+          gcp-disk,
+          do-volume,
+          vultr-block,
+          linode-block,
           kafka,
           valkey-stream,
           search,
@@ -844,11 +857,13 @@ components:
           lakehouse/iceberg,
         ]
       description: >-
-        Storage resource type. Exactly the 19 engine strings in the
+        Storage resource type. Exactly the 32 engine strings in the
         type->category SSOT (apis/v1/categories.yaml), grouped there into
         the six categories: database (postgres, mariadb, mysql, keyvalue,
-        timeseries, vector, rockfs), object (object), volume (pvc/block,
-        pvc/file, nfs, iscsi, filesystem), streaming (kafka, valkey-stream),
+        timeseries, vector, rockfs), object (object, s3, gcs, azure-blob, do-spaces,
+        vultr-object, linode-object, s3-compat), volume (pvc/block,
+        pvc/file, nfs, iscsi, filesystem, ebs, azure-disk, gcp-disk, do-volume,
+        vultr-block, linode-block), streaming (kafka, valkey-stream),
         search (search), analytics (clickhouse, warehouse/trino, lakehouse/iceberg).
 
     Category:
@@ -973,6 +988,14 @@ components:
           example: cnpg
         origination:
           $ref: "#/components/schemas/Origination"
+        deletionPolicy:
+          type: string
+          enum: [Retain, Delete]
+          default: Retain
+          description: >-
+            Whether the backing cloud resource is kept (Retain) or removed
+            (Delete) when the DataResource is deleted. Honored by the Rust
+            controllers only.
         phase:
           $ref: "#/components/schemas/Phase"
         createdAt:

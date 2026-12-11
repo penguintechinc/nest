@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/nest-gating", "services/svc-streaming"]
+members = ["crates/nest-gating", "crates/nest-storage-provider", "services/svc-streaming", "services/svc-storage"]
 exclude = ["pkg/sdk/rust"]
 
 [workspace.package]
@@ -17,6 +17,7 @@ thiserror = "2.0.21"
 anyhow = "1.0.104"
 kube = { version = "4.2.0", default-features = false, features = ["client", "derive", "runtime", "rustls-tls"] }
 k8s-openapi = { version = "0.28.0", features = ["v1_35"] }
+async-trait = "=0.1.92"
 
 [profile.release]
 opt-level = 3

@@ -85,7 +85,13 @@ var rustOwnedTypes = []string{"valkey-stream"}
 // mapping must cover all of them and nothing else.
 func allDispatchedTypes(t *testing.T) []string {
 	t.Helper()
-	return append(append([]string{}, controllerSwitchTypes(t)...), rustOwnedTypes...)
+	out := append(append([]string{}, controllerSwitchTypes(t)...), rustOwnedTypes...)
+	// External cloud types are not switch-dispatched in-cluster but are
+	// category members (closes the origination=external gate bypass).
+	for ty := range CloudStorageTypes {
+		out = append(out, ty)
+	}
+	return out
 }
 
 func TestEveryControllerTypeHasCategory(t *testing.T) {
@@ -155,6 +161,31 @@ func TestAllCategoriesAreClosed(t *testing.T) {
 	for _, c := range TypeToCategory {
 		if !validCats[c] {
 			t.Fatalf("TypeToCategory contains %q which is not in AllCategories()", c)
+		}
+	}
+}
+
+// regression: external cloud storage types must belong to object/volume so the
+// category gate cannot be bypassed via origination=external.
+func TestCloudStorageTypesBelongToObjectVolume(t *testing.T) {
+	blocks := []string{"ebs", "azure-disk", "gcp-disk", "do-volume", "vultr-block", "linode-block"}
+	objs := []string{"s3", "gcs", "azure-blob", "do-spaces", "vultr-object", "linode-object", "s3-compat"}
+	for _, ty := range blocks {
+		if c, ok := CategoryForType(ty); !ok || c != CategoryVolume {
+			t.Fatalf("%s -> %v,%v want volume", ty, c, ok)
+		}
+	}
+	for _, ty := range objs {
+		if c, ok := CategoryForType(ty); !ok || c != CategoryObject {
+			t.Fatalf("%s -> %v,%v want object", ty, c, ok)
+		}
+	}
+	if got := len(blocks) + len(objs); got != 13 || len(CloudStorageTypes) != 13 {
+		t.Fatalf("denominator: listed=%d CloudStorageTypes=%d, want 13", got, len(CloudStorageTypes))
+	}
+	for ty := range CloudStorageTypes {
+		if _, ok := CategoryForType(ty); !ok {
+			t.Fatalf("cloud type %s missing from SSOT", ty)
 		}
 	}
 }

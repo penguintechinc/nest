@@ -1,0 +1,42 @@
+[package]
+name = "svc-storage"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Nest svc-storage: DataResource storage controller for object/volume categories."
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+kube = { workspace = true, features = ["jsonpatch"] }
+k8s-openapi = { workspace = true }
+nest-gating = { path = "../../crates/nest-gating", version = "0.1.0", features = ["posthog-client"] }
+nest-storage-provider = { path = "../../crates/nest-storage-provider", version = "0.1.0", default-features = true }
+# JSON-patch ops (test + replace) for ownerReference stripping.
+json-patch = "=4.2.0"
+async-trait = { workspace = true }
+tokio = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+futures = "=0.3.34"
+# Health/readiness/metrics HTTP surface on :9090.
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
+# Prometheus text exposition for the secondary /metrics scrape surface.
+prometheus = { version = "=0.14.0", default-features = false }
+# OTel logs + metrics + traces over OTLP (endpoint env-configured).
+opentelemetry = "=0.33.1"
+opentelemetry_sdk = { version = "=0.33.1", features = ["rt-tokio"] }
+opentelemetry-otlp = { version = "=0.33.1", features = ["grpc-tonic", "logs", "metrics", "trace"] }
+opentelemetry-appender-tracing = "=0.33.1"
+tracing-opentelemetry = "=0.34.0"
+# Parses the embedded categories.yaml SSOT at startup. serde-saphyr (not
+# serde_yaml/serde_yaml_ng) — those pull unmaintained unsafe-libyaml, RUSTSEC-2024-0449.
+serde-saphyr = "=1.3.0"
+
+[dev-dependencies]
+# Mock kube::Client (service_fn over Request<Body>) — test-only.
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+http = "1.5.0"
