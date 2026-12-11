@@ -41,8 +41,8 @@ spec:
                 rule: >-
                   !has(self.category) ||
                   (self.category == 'database' && self.type in ['postgres','mariadb','mysql','keyvalue','timeseries','vector','rockfs']) ||
-                  (self.category == 'object' && self.type in ['object']) ||
-                  (self.category == 'volume' && self.type in ['pvc/block','pvc/file','nfs','iscsi','filesystem']) ||
+                  (self.category == 'object' && self.type in ['object','s3','gcs','azure-blob','do-spaces','vultr-object','linode-object','s3-compat']) ||
+                  (self.category == 'volume' && self.type in ['pvc/block','pvc/file','nfs','iscsi','filesystem','ebs','azure-disk','gcp-disk','do-volume','vultr-block','linode-block']) ||
                   (self.category == 'streaming' && self.type in ['kafka','valkey-stream']) ||
                   (self.category == 'search' && self.type in ['search']) ||
                   (self.category == 'analytics' && self.type in ['clickhouse','warehouse/trino','lakehouse/iceberg'])
@@ -118,6 +118,11 @@ spec:
                 type: string
                 enum: [managed, imported, external]
                 default: managed
+              deletionPolicy:
+                type: string
+                enum: [Retain, Delete]
+                default: Retain
+                description: "Retain (default) keeps the backing cloud resource on CR deletion; Delete removes it. Honored by the Rust controllers only."
               ha:
                 type: boolean
               replicas:
@@ -185,6 +190,47 @@ spec:
                     type: string
                   engineType:
                     type: string
+                  blockVolume:
+                    type: object
+                    properties:
+                      sizeGB:
+                        type: integer
+                        format: int64
+                      iops:
+                        type: integer
+                        format: int64
+                      throughput:
+                        type: integer
+                        format: int64
+                      volumeType:
+                        type: string
+                      availabilityZone:
+                        type: string
+                      encryptionKeyId:
+                        type: string
+                      multiAttach:
+                        type: boolean
+                  objectBucket:
+                    type: object
+                    properties:
+                      bucketName:
+                        type: string
+                      versioning:
+                        type: boolean
+                      encryptionType:
+                        type: string
+                      lifecycleDays:
+                        type: integer
+                      publicAccessBlock:
+                        type: boolean
+                      crossRegionReplication:
+                        type: boolean
+                      replicationTargetRegion:
+                        type: string
+                  extra:
+                    type: object
+                    additionalProperties:
+                      type: string
           status:
             type: object
             properties:
@@ -217,3 +263,9 @@ spec:
               provisionedAt:
                 type: string
                 format: date-time
+              observedGeneration:
+                type: integer
+                format: int64
+              volumeId:
+                type: string
+                description: "Provider-returned resource ID for external provisioning (idempotency and deletion)"

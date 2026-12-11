@@ -26,5 +26,20 @@ dependencies:
 - name: nest-rgw
   repository: file://../nest-rgw
   version: 0.1.0
-digest: sha256:3b4f99e7603d492e104293885f394f8e160cb84b3e964e242da1924be7799792
-generated: "2026-04-28T10:03:47.385242-05:00"
+- name: nest-ceph-cluster
+  repository: file://../nest-ceph-cluster
+  version: 0.1.0
+- name: nest-velero
+  repository: file://../nest-velero
+  version: 0.1.0
+- name: nest-valkey
+  repository: file://../nest-valkey
+  version: 1.0.0
+- name: nest-cloudnativepg
+  repository: file://../nest-cloudnativepg
+  version: 1.0.0
+- name: nest-network-policies
+  repository: file://../nest-network-policies
+  version: 0.1.0
+digest: sha256:300edf1aa00a0bfd46edbf3e9c9f7f8346cd20c74d5a2768e1b4371b5adb0104
+generated: "2026-12-11T16:50:05.890431056-06:00"
