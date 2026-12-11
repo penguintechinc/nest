@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/engines",
+    "body": {
+      "name": "new-one",
+      "type": "postgres"
+    },
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 400,
+    "headers": {},
+    "body": {
+      "error": "type is not an extended engine type"
+    }
+  }
+}

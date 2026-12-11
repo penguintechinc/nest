@@ -1,0 +1,29 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "body": {
+      "name": "new-one",
+      "type": "object"
+    },
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 202,
+    "headers": {
+      "Location": "/api/v1/tenants/t1/resources/new-one"
+    },
+    "body": {
+      "resource": {
+        "class": "",
+        "name": "new-one",
+        "namespace": "t1",
+        "phase": "",
+        "tenant": "t1",
+        "type": "object"
+      },
+      "status": "accepted"
+    }
+  }
+}

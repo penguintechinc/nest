@@ -26,7 +26,7 @@ permissions:
 
 env:
   GO_VERSION: '1.26.12'
-  PYTHON_VERSION: '3.12'
+  PYTHON_VERSION: '3.13'
   NODE_VERSION: '20'
   REGISTRY: ghcr.io
 
@@ -158,7 +158,7 @@ jobs:
     if: needs.changes.outputs.python == 'true'
     strategy:
       matrix:
-        python-version: ['3.12', '3.13']
+        python-version: ['3.13']
 
     services:
       postgres:
@@ -267,6 +267,18 @@ jobs:
         REDIS_URL: redis://localhost:6379/1
         LICENSE_KEY: PENG-TEST-TEST-TEST-TEST-ABCD
         PRODUCT_NAME: test-product
+
+    - name: Auth parity gates (blocking)
+      run: |
+        # Go-parity gates: 221-case auth matrix + scope-table oracle. No masking; -s prints
+        # the examined denominators so a hollow run is visible.
+        set -euo pipefail
+        cd apps/api
+        "$GITHUB_WORKSPACE/.venv-api/bin/python" -m pytest -s -p no:cacheprovider \
+          tests/auth/test_auth_matrix.py tests/auth/test_scope_table.py
+      env:
+        DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/test_db
+        REDIS_URL: redis://localhost:6379/1
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@57e3a136b779b570ffcdbf80b3bdc90e7fab3de2  # v6
@@ -386,7 +398,6 @@ jobs:
 
     - name: Build applications
       run: |
-        go build -o bin/api ./apps/api
         npm run build
 
     - name: Start test environment

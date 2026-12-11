@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/engines",
+    "body": "{not json",
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 400,
+    "headers": {},
+    "body": {
+      "error": "invalid request body"
+    }
+  }
+}

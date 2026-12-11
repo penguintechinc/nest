@@ -1,0 +1,1991 @@
+[
+  {
+    "case": "alg_hs256__databases_create",
+    "token_kind": "alg_hs256",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__databases_list",
+    "token_kind": "alg_hs256",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__dataresources_delete",
+    "token_kind": "alg_hs256",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__dataresources_list",
+    "token_kind": "alg_hs256",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__dataresources_patch",
+    "token_kind": "alg_hs256",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__engines_list",
+    "token_kind": "alg_hs256",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__objects_put",
+    "token_kind": "alg_hs256",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__query_post",
+    "token_kind": "alg_hs256",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__storage_create",
+    "token_kind": "alg_hs256",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__storage_delete",
+    "token_kind": "alg_hs256",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__storage_list",
+    "token_kind": "alg_hs256",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__volumes_get",
+    "token_kind": "alg_hs256",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_hs256__warehouses_list",
+    "token_kind": "alg_hs256",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__databases_create",
+    "token_kind": "alg_none",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__databases_list",
+    "token_kind": "alg_none",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__dataresources_delete",
+    "token_kind": "alg_none",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__dataresources_list",
+    "token_kind": "alg_none",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__dataresources_patch",
+    "token_kind": "alg_none",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__engines_list",
+    "token_kind": "alg_none",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__objects_put",
+    "token_kind": "alg_none",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__query_post",
+    "token_kind": "alg_none",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__storage_create",
+    "token_kind": "alg_none",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__storage_delete",
+    "token_kind": "alg_none",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__storage_list",
+    "token_kind": "alg_none",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__volumes_get",
+    "token_kind": "alg_none",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "alg_none__warehouses_list",
+    "token_kind": "alg_none",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__databases_create",
+    "token_kind": "bad_signature",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__databases_list",
+    "token_kind": "bad_signature",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__dataresources_delete",
+    "token_kind": "bad_signature",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__dataresources_list",
+    "token_kind": "bad_signature",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__dataresources_patch",
+    "token_kind": "bad_signature",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__engines_list",
+    "token_kind": "bad_signature",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__objects_put",
+    "token_kind": "bad_signature",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__query_post",
+    "token_kind": "bad_signature",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__storage_create",
+    "token_kind": "bad_signature",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__storage_delete",
+    "token_kind": "bad_signature",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__storage_list",
+    "token_kind": "bad_signature",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__volumes_get",
+    "token_kind": "bad_signature",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "bad_signature__warehouses_list",
+    "token_kind": "bad_signature",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__databases_create",
+    "token_kind": "basic_scheme",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__databases_list",
+    "token_kind": "basic_scheme",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__dataresources_delete",
+    "token_kind": "basic_scheme",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__dataresources_list",
+    "token_kind": "basic_scheme",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__dataresources_patch",
+    "token_kind": "basic_scheme",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__engines_list",
+    "token_kind": "basic_scheme",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__objects_put",
+    "token_kind": "basic_scheme",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__query_post",
+    "token_kind": "basic_scheme",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__storage_create",
+    "token_kind": "basic_scheme",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__storage_delete",
+    "token_kind": "basic_scheme",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__storage_list",
+    "token_kind": "basic_scheme",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__volumes_get",
+    "token_kind": "basic_scheme",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "basic_scheme__warehouses_list",
+    "token_kind": "basic_scheme",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__databases_create",
+    "token_kind": "empty_bearer",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__databases_list",
+    "token_kind": "empty_bearer",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__dataresources_delete",
+    "token_kind": "empty_bearer",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__dataresources_list",
+    "token_kind": "empty_bearer",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__dataresources_patch",
+    "token_kind": "empty_bearer",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__engines_list",
+    "token_kind": "empty_bearer",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__objects_put",
+    "token_kind": "empty_bearer",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__query_post",
+    "token_kind": "empty_bearer",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__storage_create",
+    "token_kind": "empty_bearer",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__storage_delete",
+    "token_kind": "empty_bearer",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__storage_list",
+    "token_kind": "empty_bearer",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__volumes_get",
+    "token_kind": "empty_bearer",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "empty_bearer__warehouses_list",
+    "token_kind": "empty_bearer",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__databases_create",
+    "token_kind": "expired",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__databases_list",
+    "token_kind": "expired",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__dataresources_delete",
+    "token_kind": "expired",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__dataresources_list",
+    "token_kind": "expired",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__dataresources_patch",
+    "token_kind": "expired",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__engines_list",
+    "token_kind": "expired",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__objects_put",
+    "token_kind": "expired",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__query_post",
+    "token_kind": "expired",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__storage_create",
+    "token_kind": "expired",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__storage_delete",
+    "token_kind": "expired",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__storage_list",
+    "token_kind": "expired",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__volumes_get",
+    "token_kind": "expired",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "expired__warehouses_list",
+    "token_kind": "expired",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__databases_create",
+    "token_kind": "missing_scope",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__databases_list",
+    "token_kind": "missing_scope",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__dataresources_delete",
+    "token_kind": "missing_scope",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__dataresources_list",
+    "token_kind": "missing_scope",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__dataresources_patch",
+    "token_kind": "missing_scope",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__engines_list",
+    "token_kind": "missing_scope",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__objects_put",
+    "token_kind": "missing_scope",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__query_post",
+    "token_kind": "missing_scope",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__storage_create",
+    "token_kind": "missing_scope",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__storage_delete",
+    "token_kind": "missing_scope",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__storage_list",
+    "token_kind": "missing_scope",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__volumes_get",
+    "token_kind": "missing_scope",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_scope__warehouses_list",
+    "token_kind": "missing_scope",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__databases_create",
+    "token_kind": "missing_tenant",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__databases_list",
+    "token_kind": "missing_tenant",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__dataresources_delete",
+    "token_kind": "missing_tenant",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__dataresources_list",
+    "token_kind": "missing_tenant",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__dataresources_patch",
+    "token_kind": "missing_tenant",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__engines_list",
+    "token_kind": "missing_tenant",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__objects_put",
+    "token_kind": "missing_tenant",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__query_post",
+    "token_kind": "missing_tenant",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__storage_create",
+    "token_kind": "missing_tenant",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__storage_delete",
+    "token_kind": "missing_tenant",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__storage_list",
+    "token_kind": "missing_tenant",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__volumes_get",
+    "token_kind": "missing_tenant",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "missing_tenant__warehouses_list",
+    "token_kind": "missing_tenant",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__databases_create",
+    "token_kind": "no_header",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__databases_list",
+    "token_kind": "no_header",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__dataresources_delete",
+    "token_kind": "no_header",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__dataresources_list",
+    "token_kind": "no_header",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__dataresources_patch",
+    "token_kind": "no_header",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__engines_list",
+    "token_kind": "no_header",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__objects_put",
+    "token_kind": "no_header",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__query_post",
+    "token_kind": "no_header",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__storage_create",
+    "token_kind": "no_header",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__storage_delete",
+    "token_kind": "no_header",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__storage_list",
+    "token_kind": "no_header",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__volumes_get",
+    "token_kind": "no_header",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "no_header__warehouses_list",
+    "token_kind": "no_header",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__databases_create",
+    "token_kind": "not_yet_valid",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__databases_list",
+    "token_kind": "not_yet_valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__dataresources_delete",
+    "token_kind": "not_yet_valid",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__dataresources_list",
+    "token_kind": "not_yet_valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__dataresources_patch",
+    "token_kind": "not_yet_valid",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__engines_list",
+    "token_kind": "not_yet_valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__objects_put",
+    "token_kind": "not_yet_valid",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__query_post",
+    "token_kind": "not_yet_valid",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__storage_create",
+    "token_kind": "not_yet_valid",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__storage_delete",
+    "token_kind": "not_yet_valid",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__storage_list",
+    "token_kind": "not_yet_valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__volumes_get",
+    "token_kind": "not_yet_valid",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "not_yet_valid__warehouses_list",
+    "token_kind": "not_yet_valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__databases_create",
+    "token_kind": "scope_admin_action",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 202,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "scope_admin_action__databases_list",
+    "token_kind": "scope_admin_action",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "scope_admin_action__dataresources_delete",
+    "token_kind": "scope_admin_action",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__dataresources_list",
+    "token_kind": "scope_admin_action",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__dataresources_patch",
+    "token_kind": "scope_admin_action",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__engines_list",
+    "token_kind": "scope_admin_action",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__objects_put",
+    "token_kind": "scope_admin_action",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__query_post",
+    "token_kind": "scope_admin_action",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__storage_create",
+    "token_kind": "scope_admin_action",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__storage_delete",
+    "token_kind": "scope_admin_action",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__storage_list",
+    "token_kind": "scope_admin_action",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__volumes_get",
+    "token_kind": "scope_admin_action",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_admin_action__warehouses_list",
+    "token_kind": "scope_admin_action",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__databases_create",
+    "token_kind": "scope_cross_resource",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__databases_list",
+    "token_kind": "scope_cross_resource",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__dataresources_delete",
+    "token_kind": "scope_cross_resource",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__dataresources_list",
+    "token_kind": "scope_cross_resource",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__dataresources_patch",
+    "token_kind": "scope_cross_resource",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__engines_list",
+    "token_kind": "scope_cross_resource",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__objects_put",
+    "token_kind": "scope_cross_resource",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__query_post",
+    "token_kind": "scope_cross_resource",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__storage_create",
+    "token_kind": "scope_cross_resource",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__storage_delete",
+    "token_kind": "scope_cross_resource",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__storage_list",
+    "token_kind": "scope_cross_resource",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__volumes_get",
+    "token_kind": "scope_cross_resource",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_cross_resource__warehouses_list",
+    "token_kind": "scope_cross_resource",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__databases_create",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__databases_list",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__dataresources_delete",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__dataresources_list",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__dataresources_patch",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__engines_list",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__objects_put",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__query_post",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__storage_create",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__storage_delete",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 403,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__storage_list",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__volumes_get",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "scope_wildcard_read_on_write__warehouses_list",
+    "token_kind": "scope_wildcard_read_on_write",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "truncated__databases_create",
+    "token_kind": "truncated",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__databases_list",
+    "token_kind": "truncated",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__dataresources_delete",
+    "token_kind": "truncated",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__dataresources_list",
+    "token_kind": "truncated",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__dataresources_patch",
+    "token_kind": "truncated",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__engines_list",
+    "token_kind": "truncated",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__objects_put",
+    "token_kind": "truncated",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__query_post",
+    "token_kind": "truncated",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__storage_create",
+    "token_kind": "truncated",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__storage_delete",
+    "token_kind": "truncated",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__storage_list",
+    "token_kind": "truncated",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__volumes_get",
+    "token_kind": "truncated",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "truncated__warehouses_list",
+    "token_kind": "truncated",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "valid__databases_create",
+    "token_kind": "valid",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 202,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__databases_list",
+    "token_kind": "valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__dataresources_delete",
+    "token_kind": "valid",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 404,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__dataresources_list",
+    "token_kind": "valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__dataresources_patch",
+    "token_kind": "valid",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 202,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__engines_list",
+    "token_kind": "valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__objects_put",
+    "token_kind": "valid",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__query_post",
+    "token_kind": "valid",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__storage_create",
+    "token_kind": "valid",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 202,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__storage_delete",
+    "token_kind": "valid",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 404,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__storage_list",
+    "token_kind": "valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__volumes_get",
+    "token_kind": "valid",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "valid__warehouses_list",
+    "token_kind": "valid",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 200,
+    "www_authenticate": null,
+    "scope_decision": "allow"
+  },
+  {
+    "case": "wrong_aud__databases_create",
+    "token_kind": "wrong_aud",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__databases_list",
+    "token_kind": "wrong_aud",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__dataresources_delete",
+    "token_kind": "wrong_aud",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__dataresources_list",
+    "token_kind": "wrong_aud",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__dataresources_patch",
+    "token_kind": "wrong_aud",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__engines_list",
+    "token_kind": "wrong_aud",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__objects_put",
+    "token_kind": "wrong_aud",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__query_post",
+    "token_kind": "wrong_aud",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__storage_create",
+    "token_kind": "wrong_aud",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__storage_delete",
+    "token_kind": "wrong_aud",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__storage_list",
+    "token_kind": "wrong_aud",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__volumes_get",
+    "token_kind": "wrong_aud",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_aud__warehouses_list",
+    "token_kind": "wrong_aud",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__databases_create",
+    "token_kind": "wrong_iss",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__databases_list",
+    "token_kind": "wrong_iss",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/databases",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__dataresources_delete",
+    "token_kind": "wrong_iss",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__dataresources_list",
+    "token_kind": "wrong_iss",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/dataresources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__dataresources_patch",
+    "token_kind": "wrong_iss",
+    "method": "PATCH",
+    "path": "/api/v1/tenants/t1/dataresources/am-dr",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__engines_list",
+    "token_kind": "wrong_iss",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/engines",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__objects_put",
+    "token_kind": "wrong_iss",
+    "method": "PUT",
+    "path": "/api/v1/objects/am-res/am-bucket/am-key",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__query_post",
+    "token_kind": "wrong_iss",
+    "method": "POST",
+    "path": "/api/v1/query",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__storage_create",
+    "token_kind": "wrong_iss",
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__storage_delete",
+    "token_kind": "wrong_iss",
+    "method": "DELETE",
+    "path": "/api/v1/tenants/t1/resources/am-store",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__storage_list",
+    "token_kind": "wrong_iss",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__volumes_get",
+    "token_kind": "wrong_iss",
+    "method": "GET",
+    "path": "/api/v1/volumes/am-vol",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  },
+  {
+    "case": "wrong_iss__warehouses_list",
+    "token_kind": "wrong_iss",
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/warehouses",
+    "status": 401,
+    "www_authenticate": null,
+    "scope_decision": "deny"
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/tenants/t1/engines",
+    "body": {
+      "type": "kafka"
+    },
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 400,
+    "headers": {},
+    "body": {
+      "error": "name is required"
+    }
+  }
+}

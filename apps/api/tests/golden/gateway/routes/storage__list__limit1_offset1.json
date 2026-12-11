@@ -1,0 +1,35 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/tenants/t1/resources?limit=1&offset=1",
+    "body": null,
+    "scopes": ["*:read", "*:write", "*:admin"],
+    "tenant": "t1"
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "count": 2,
+      "resources": [
+        {
+          "class": "",
+          "name": "alpha",
+          "namespace": "t1",
+          "phase": "",
+          "tenant": "t1",
+          "type": "object"
+        },
+        {
+          "class": "",
+          "name": "beta",
+          "namespace": "t1",
+          "phase": "",
+          "tenant": "t1",
+          "type": "object"
+        }
+      ],
+      "tenant": "t1"
+    }
+  }
+}
