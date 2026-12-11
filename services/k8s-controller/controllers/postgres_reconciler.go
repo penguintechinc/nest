@@ -86,8 +86,12 @@ func (r *DataResourceReconciler) reconcilePostgres(ctx context.Context, dr *nest
 					},
 				},
 				"postgresql": map[string]interface{}{
+					"parameters": map[string]interface{}{
+						"password_encryption": "scram-sha-256",
+					},
 					"pg_hba": []interface{}{
 						"hostssl all all 0.0.0.0/0 scram-sha-256",
+						"hostssl all all ::0/0 scram-sha-256",
 					},
 				},
 				"bootstrap": map[string]interface{}{
