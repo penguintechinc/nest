@@ -158,3 +158,9 @@ def bearer_token() -> str:
 def free_tier_token() -> str:
     """Generate a free-tier RS256 bearer token for testing."""
     return _mint_token(sub="test-sub", tenant="test-tenant", tier="free")
+
+
+@pytest.fixture
+def mint_token():
+    """Return the session-scoped _mint_token helper."""
+    return _mint_token

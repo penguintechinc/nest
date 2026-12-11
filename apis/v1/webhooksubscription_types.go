@@ -16,6 +16,8 @@ type WebhookSubscription struct {
 }
 
 type WebhookSubscriptionSpec struct {
+	// PublicId is the immutable UUID exposed by the REST API
+	PublicId string `json:"publicId,omitempty"`
 	// URL is the webhook delivery endpoint
 	URL string `json:"url"`
 	// Tenant is the owning tenant
@@ -24,6 +26,8 @@ type WebhookSubscriptionSpec struct {
 	Events []string `json:"events"`
 	// SecretRef references the HMAC signing key secret
 	SecretRef string `json:"secretRef,omitempty"`
+	// Enabled controls whether deliveries are active (defaults to true)
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 type WebhookSubscriptionStatus struct {
@@ -33,6 +37,8 @@ type WebhookSubscriptionStatus struct {
 	FailureCount int32 `json:"failureCount,omitempty"`
 	// State: active, suspended
 	State string `json:"state,omitempty"`
+	// LastError records the most recent delivery failure summary
+	LastError string `json:"lastError,omitempty"`
 }
 
 // +kubebuilder:object:root=true

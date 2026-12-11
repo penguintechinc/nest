@@ -10,6 +10,7 @@ from middleware import AuditEvent, emit_audit, get_claims, get_tenant
 from models import DataResourceRecord
 from quart import g, jsonify, request
 from store import Store
+from webhooks.emitter import build_dataresource_event, emit_webhook_event
 
 
 async def list_data_resources(store: Store):
@@ -331,6 +332,16 @@ async def create_data_resource(store: Store):
             )
         )
     )
+    if wh_event := build_dataresource_event(
+        action="create",
+        category=category,
+        resource_type=resource_type,
+        tenant_id=tenant,
+        resource_id=dr.id,
+        actor_id=claims.sub if claims else None,
+        correlation_id=request_id,
+    ):
+        asyncio.create_task(emit_webhook_event(wh_event))
 
     op_id = str(uuid.uuid4())
     response = jsonify(
@@ -397,6 +408,7 @@ async def delete_data_resource(store: Store):
     request_id = getattr(g, "request_id", str(uuid.uuid4()))
 
     try:
+        existing = await store.get_data_resource(tenant, name)
         await store.delete_data_resource(tenant, name)
         asyncio.create_task(
             emit_audit(
@@ -412,6 +424,18 @@ async def delete_data_resource(store: Store):
                 )
             )
         )
+        if existing is not None and (
+            wh_event := build_dataresource_event(
+                action="delete",
+                category=existing.category,
+                resource_type=existing.resource_type,
+                tenant_id=tenant,
+                resource_id=existing.id,
+                actor_id=claims.sub if claims else None,
+                correlation_id=request_id,
+            )
+        ):
+            asyncio.create_task(emit_webhook_event(wh_event))
         return "", 204
     except ValueError:
         asyncio.create_task(
