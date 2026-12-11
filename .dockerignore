@@ -1,0 +1,69 @@
+# Build context for services/svc-streaming/Dockerfile (context = workspace root).
+# Keep only what the cargo workspace build needs; everything else is excluded.
+
+# VCS, worktrees, editor and agent state
+.git
+.gitignore
+.worktrees
+.claude
+.superpowers
+.cm
+.vscode
+.idea
+*.swp
+
+# Build outputs and caches
+**/target
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/dist
+**/build
+**/coverage
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+
+# Secrets and local environment (never bake into an image)
+.env
+.env.*
+!.env.example
+**/*.key
+**/*.pem
+**/credentials.json
+**/secrets/
+**/.gitleaks.toml
+
+# Non-Rust application trees (not part of the svc-streaming build)
+apps
+app-skeleton
+web
+docs
+openapi
+infrastructure
+k8s
+libs
+shared
+tests
+tools
+scripts
+pkg/sdk/go
+pkg/sdk/python
+pkg/sdk/js
+go.mod
+go.sum
+pyproject.toml
+requirements*.txt
+package.json
+package-lock.json
+docker-compose*.yml
+DOCKER_*.md
+Makefile
+
+# Scratch docs and plans (repo-level docs are not needed to compile)
+*.md
+!README.md
+.PLAN*
+.TODO
+*.png
+*.log

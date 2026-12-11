@@ -76,8 +76,20 @@ func controllerSwitchTypes(t *testing.T) []string {
 	return out
 }
 
+// rustOwnedTypes mirrors the Go rustOwnedTypes() helper: types handed to the
+// Rust svc-streaming service (Phase 1 strangler) which the Go controller
+// skips. They still need a category in the mapping.
+var rustOwnedTypes = []string{"valkey-stream"}
+
+// allDispatchedTypes is every type some controller (Go or Rust) owns; the
+// mapping must cover all of them and nothing else.
+func allDispatchedTypes(t *testing.T) []string {
+	t.Helper()
+	return append(append([]string{}, controllerSwitchTypes(t)...), rustOwnedTypes...)
+}
+
 func TestEveryControllerTypeHasCategory(t *testing.T) {
-	for _, ty := range controllerSwitchTypes(t) {
+	for _, ty := range allDispatchedTypes(t) {
 		if _, ok := CategoryForType(ty); !ok {
 			t.Fatalf("type %q dispatched by the controller switch has no category in categories.yaml", ty)
 		}
@@ -86,7 +98,7 @@ func TestEveryControllerTypeHasCategory(t *testing.T) {
 
 func TestNoUnknownTypesInMapping(t *testing.T) {
 	known := map[string]bool{}
-	for _, ty := range controllerSwitchTypes(t) {
+	for _, ty := range allDispatchedTypes(t) {
 		known[ty] = true
 	}
 	for ty := range TypeToCategory {

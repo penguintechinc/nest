@@ -40,6 +40,7 @@ jobs:
       node: ${{ steps.changes.outputs.node }}
       web: ${{ steps.changes.outputs.web }}
       docs: ${{ steps.changes.outputs.docs }}
+      rust: ${{ steps.changes.outputs.rust }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
         with:
@@ -75,6 +76,13 @@ jobs:
             docs:
               - 'docs/**'
               - '**/*.md'
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**'
+              - 'services/svc-streaming/**'
+              - 'rust-toolchain.toml'
+              - 'deny.toml'
 
   # Go testing and linting
   go-test:
@@ -626,10 +634,49 @@ jobs:
 
         echo "License integration check passed"
 
+  # Rust testing, linting, supply-chain and coverage (svc-streaming + crates)
+  rust-test:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
+      with:
+        persist-credentials: false
+
+    # Channel must match rust-toolchain.toml (1.98.0); components come from it too.
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249  # stable
+      with:
+        toolchain: 1.98.0
+        components: clippy, rustfmt, llvm-tools-preview
+
+    - name: Install cargo-deny and cargo-llvm-cov
+      run: cargo install --locked cargo-deny@0.20.2 cargo-llvm-cov@0.9.1
+
+    - name: Format check
+      run: cargo fmt --all --check
+
+    - name: Clippy
+      run: cargo clippy --workspace --all-targets -- -D warnings
+
+    - name: Test
+      run: cargo test --workspace
+
+    - name: Cargo deny
+      run: cargo deny check
+
+    # Same target as local dev: applies RUST_COV_IGNORE (I/O-only files, #41)
+    # and --fail-under-lines 90, so CI and `make` cannot diverge.
+    - name: Coverage (>=90%)
+      run: make test-coverage-rust
+
   # Generate test report
   test-summary:
     runs-on: ubuntu-latest
-    needs: [go-test, python-test, node-test, integration-test, e2e-test, security, license-check]
+    needs: [go-test, python-test, node-test, rust-test, integration-test, e2e-test, security, license-check]
     if: always()
 
     steps:
@@ -656,6 +703,7 @@ jobs:
           echo "- Go Tests: ${{ needs.go-test.result }}"
           echo "- Python Tests: ${{ needs.python-test.result }}"
           echo "- Node.js Tests: ${{ needs.node-test.result }}"
+          echo "- Rust Tests: ${{ needs.rust-test.result }}"
           echo "- Integration Tests: ${{ needs.integration-test.result }}"
           echo "- E2E Tests: ${{ needs.e2e-test.result }}"
           echo "- Security Scan: ${{ needs.security.result }}"
@@ -700,7 +748,7 @@ jobs:
           });
 
     - name: Fail if any required job failed
-      if: needs.go-test.result == 'failure' || needs.python-test.result == 'failure' || needs.node-test.result == 'failure' || needs.integration-test.result == 'failure' || needs.e2e-test.result == 'failure'
+      if: needs.go-test.result == 'failure' || needs.python-test.result == 'failure' || needs.node-test.result == 'failure' || needs.rust-test.result == 'failure' || needs.integration-test.result == 'failure' || needs.e2e-test.result == 'failure'
       run: |
         echo "One or more required tests failed"
         exit 1

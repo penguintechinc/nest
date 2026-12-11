@@ -161,6 +161,13 @@ test-coverage: ## Testing - Generate coverage reports
 	@echo "  Python: coverage-python.xml, htmlcov-python/"
 	@echo "  Node.js: coverage/"
 
+# Rust unit coverage gate. The ignored files are I/O wiring that needs a live
+# cluster/collector (main entrypoint, Lease I/O, OTLP init); they are covered by
+# the kind-cluster integration tests tracked in issue #41, not by unit tests.
+RUST_COV_IGNORE := src/(main|lease_io|otlp)\.rs
+test-coverage-rust: ## Testing - Rust workspace unit coverage (>=90%, I/O files ignored, see #41)
+	@cargo llvm-cov --workspace --ignore-filename-regex '$(RUST_COV_IGNORE)' --fail-under-lines 90
+
 # Build Commands
 build: ## Build - Build all applications
 	@echo "$(BLUE)Building all applications...$(RESET)"

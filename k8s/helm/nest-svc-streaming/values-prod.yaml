@@ -1,0 +1,23 @@
+# Prod: SHA256 digest pin mandatory (critical-rules.md Dependency Pinning).
+# Replace image.digest below with the released image's digest before
+# deploying; image.tag is ignored once digest is set (see templates/
+# deployment.yaml). 3 replicas for leader-election failover speed, not
+# horizontal scaling (only one replica is ever the active leader) — no
+# HPA, matching the sibling nest-controller chart.
+image:
+  tag: ""
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000"
+
+replicaCount: 3
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+env:
+  RUST_LOG: warn
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"

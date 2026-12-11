@@ -1,0 +1,59 @@
+# cargo-deny configuration — advisories, license allowlist, and source policy.
+# Run via `cargo deny check` (see `cargo-deny` schema: https://embarkstudios.github.io/cargo-deny/).
+
+[graph]
+all-features = false
+no-default-features = false
+# Scope the resolved graph to our actual deployment targets (Docker builder/
+# runtime images are linux-gnu amd64+arm64 — see `devops-containers.md`).
+# Without this, `Cargo.lock` carries platform-gated deps for every triple
+# cargo *could* build for (notably `windows-sys` and a wasm32-only
+# `webpki-root-certs` pulled in by `rustls-platform-verifier`, a `kube`
+# transitive dep, whose CDLA-Permissive-2.0 license would otherwise fail the
+# licenses check even though it's never compiled into our binaries).
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+ignore = []
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    # OSI-approved + FSF Free/Libre; build-dep of `psm` -> `pest` -> `kube-client` (ar_archive_writer).
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-DFS-2016",
+    # OSI-approved; pulled in transitively via `tracing` -> `syn`/`proc-macro2`
+    # -> `unicode-ident` once nest-gating depends on `tracing` (Task 2).
+    "Unicode-3.0",
+    # OSI-approved + FSF Free/Libre, same permissiveness tier as MIT/BSD
+    # above. Unavoidable transitive dep of `kube`'s `runtime` feature
+    # (kube-runtime -> hashbrown -> foldhash) added in Task 3 — flagging
+    # here per policy rather than widening silently.
+    "Zlib",
+    # Permissive data license for the Mozilla root-CA bundle crate
+    # `webpki-roots`, pulled in by `ureq` (nest-gating `posthog-client`,
+    # enabled by svc-streaming in Task 5) — flagged per policy.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+# Workspace crates here are PROPRIETARY and never published (see
+# `[package] publish = false`) — their non-SPDX license is intentional and
+# shouldn't be checked against the external-dependency SPDX allowlist below.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

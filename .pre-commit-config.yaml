@@ -14,8 +14,10 @@ repos:
         args: [--maxkb=1024]
       - id: check-yaml
         args: [--allow-multiple-documents]
-        # Helm templates are Go templates, not YAML — gated by the helm-lint hook below instead.
-        exclude: ^k8s/helm/[^/]+/templates/
+        # Helm chart templates are Go-template source, not plain YAML (e.g.
+        # a bare `{{- if ... -}}` guard on line 1 is not valid YAML syntax
+        # on its own) — gated by the helm-lint hook below instead.
+        exclude: ^k8s/helm/.*/templates/
       - id: check-json
       - id: check-executables-have-shebangs
       - id: detect-private-key

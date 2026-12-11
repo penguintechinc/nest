@@ -115,6 +115,9 @@ vendor/
 # Go workspace file
 go.work
 
+# Rust
+/target
+
 # Python
 __pycache__/
 *.py[cod]
@@ -296,7 +299,7 @@ tmp/
 temp/
 
 # Docker
-.dockerignore
+# .dockerignore is tracked — required for a reproducible image build context
 Dockerfile.dev
 docker-compose.override.yml
 

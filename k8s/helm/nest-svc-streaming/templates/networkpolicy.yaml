@@ -1,0 +1,69 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default-deny CiliumNetworkPolicy: defining ingress/egress sections makes
+# Cilium deny everything else for pods matched by endpointSelector. Same-
+# namespace traffic (e.g. the in-cluster OTLP collector) is NOT implicit —
+# it must be an explicit toEndpoints rule, same as any other allow.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "nest-svc-streaming.fullname" . }}
+  labels:
+    {{- include "nest-svc-streaming.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "nest-svc-streaming.selectorLabels" . | nindent 6 }}
+  ingress:
+    # kubelet liveness/readiness probes originate from the node, not a pod.
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.targetPort }}"
+              protocol: TCP
+    # Prometheus Operator scrape (ServiceMonitor) from the monitoring namespace.
+    - fromEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.monitoringNamespace }}
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.targetPort }}"
+              protocol: TCP
+  egress:
+    # kube-apiserver: DataResource get/list/watch/patch, owned-resource
+    # management, leader-election Lease. Special Cilium entity (not an
+    # IP/CIDR), so it's correct regardless of API server IP churn.
+    - toEntities:
+        - kube-apiserver
+    # Cluster DNS.
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.kubeSystemNamespace }}
+            "k8s:k8s-app": kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    # OTLP collector — OTEL_EXPORTER_OTLP_ENDPOINT defaults to the in-cluster
+    # nest-otel-collector deployed in this same namespace; gRPC (4317) and
+    # HTTP (4318) receiver ports.
+    - toEndpoints:
+        - {}
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+            - port: "4318"
+              protocol: TCP
+    # PostHog (feature flags) + license.penguintech.io (entitlement check).
+    # Both are external SaaS endpoints whose IPs are not stable enough to
+    # enumerate — restricted to port 443 only, matching the existing
+    # nest-api egress pattern (k8s/kustomize/base/network-policies/nest-api.yaml).
+    - toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+{{- end }}

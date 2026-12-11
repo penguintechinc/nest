@@ -3,6 +3,8 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -50,6 +52,21 @@ func (r *DataResourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		"phase", dr.Status.Phase,
 	)
 
+	// Strangler-fig: types owned by the Rust svc-streaming service (or a
+	// future equivalent) are left entirely alone by this Go controller —
+	// no finalizer is ever added, and neither reconcileCreate nor
+	// reconcileDelete runs. This MUST happen before the finalizer-add
+	// below: adding the Go finalizer to a rust-owned resource and then
+	// skipping the delete path would leak the finalizer and leave the
+	// resource stuck in Terminating forever, since only reconcileDelete
+	// removes it. The owning Rust service owner-references its child
+	// objects, so Kubernetes garbage-collects them on DataResource
+	// delete without any finalizer on the Go side.
+	if rustOwnedTypes()[dr.Spec.Type] {
+		logger.Info("skipping rust-owned type", "name", dr.Name, "type", dr.Spec.Type)
+		return ctrl.Result{}, nil
+	}
+
 	// Add finalizer
 	if !containsString(dr.Finalizers, "nest.penguintech.io/dataresource") {
 		dr.Finalizers = append(dr.Finalizers, "nest.penguintech.io/dataresource")
@@ -64,6 +81,25 @@ func (r *DataResourceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 
 	return r.reconcileCreate(ctx, &dr)
+}
+
+// rustOwnedTypes returns the set of DataResource spec.type values whose
+// lifecycle has been strangled away from this Go controller to the Rust
+// svc-streaming service (or a future equivalent), configured via the
+// comma-separated NEST_RUST_OWNED_TYPES env var. Reconcile checks this set
+// before doing anything else (finalizer add, create/delete dispatch) — the
+// owning Rust service is solely responsible for provisioning, status, and
+// finalizer handling. Parsed fresh on every call — env vars don't change
+// within a running container so the cost is negligible, and a memoized
+// result would make behavior depend on call order across the test package.
+func rustOwnedTypes() map[string]bool {
+	owned := map[string]bool{}
+	for _, t := range strings.Split(os.Getenv("NEST_RUST_OWNED_TYPES"), ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			owned[t] = true
+		}
+	}
+	return owned
 }
 
 func (r *DataResourceReconciler) reconcileCreate(ctx context.Context, dr *nestv1.DataResource) (ctrl.Result, error) {

@@ -1,0 +1,13 @@
+{{- if .Values.namespace.manage }}
+# PodSecurityAdmission `restricted` labels for the shared `nest` namespace.
+# Guarded by namespace.manage (default false, see values.yaml): the `nest`
+# namespace is created once outside Helm and every nest-* chart installs
+# into it independently — only one release should ever own this object.
+# Enable in a single bootstrap release, not per-chart.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace.name }}
+  labels:
+    {{- toYaml .Values.namespace.podSecurityLabels | nindent 4 }}
+{{- end }}

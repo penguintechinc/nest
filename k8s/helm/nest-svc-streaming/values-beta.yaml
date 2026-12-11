@@ -1,0 +1,19 @@
+# Beta: ghcr.io image, CI-built on merge to main (tag beta-<epoch64>).
+# scripts/deploy-beta.sh overrides image.tag via --set at deploy time —
+# the tag below is a placeholder, never hand-edited per release.
+image:
+  tag: "beta-latest"
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+env:
+  RUST_LOG: info
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=beta"
