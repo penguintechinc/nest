@@ -78,8 +78,11 @@ docker compose -f ~/.claude/mcp/mem0/docker-compose.yml down      # stop
 
 ## Nest App-Specific Standards
 
-### Transport Rule Exception (`svc-gateway`)
+### Transport Rule Exception (`nest-db-proxy` Client Edge; Retiring `svc-gateway`)
 
-- **`svc-gateway` is an approved exception to the `svc-*` gRPC-only rule** (`general.md` Service transport / `building-apis` Transport Rule / `building-rust-services` No REST in Rust).
-- **Allowed endpoints:** `svc-gateway` may expose REST/HTTP and native wire-protocol endpoints (e.g., SQL, S3, etc.) alongside gRPC — the primary intent is backwards compatibility for existing client protocols.
-- **Scope of exception:** Applies to `svc-gateway` client/protocol-compatibility surfaces only. Other `svc-*` services remain gRPC-only unless explicitly excepted here, and all other `security.md` / `critical-rules.md` controls (auth/authz, tenant isolation, TLS 1.2+, OTel 3-signal observability, rootless containers, Tetragon/Cilium/PSA) still apply.
+- **`nest-db-proxy` is the approved client-compatibility exception to the Rust gRPC-only transport rule** (`general.md` Service transport / `building-apis` Transport Rule / `building-rust-services` No REST in Rust), inheriting and extending the prior exception from retiring Go `svc-gateway`.
+- **Allowed client-facing surfaces on `nest-db-proxy`:**
+  - **Unified Native gRPC:** `proto/nest/dataplane/v1/` (`QueryService`, `ObjectService`, `WideColumnService`, `DocumentService`, `QueueService`, `StsService`) + `nest.dbproxy.v1.ConfigService` over Hybrid PQ-TLS 1.3.
+  - **AWS-compatible HTTP/JSON/XML surfaces:** S3 REST/XML + Streaming SigV4 (`:9000`), DynamoDB HTTP/JSON (`:8000`), Iceberg REST Catalog & Athena async SQL (`:8181`).
+  - **Database wire-protocol surfaces:** PostgreSQL v3.0 (`:5432`), MySQL v10 (`:3306`), MongoDB `OP_MSG` (`:27017`), Valkey RESP2/RESP3 (`:6379`), Apache Arrow Flight SQL (`:32010`).
+- **Strict intra-cluster boundary:** This exception applies solely to `nest-db-proxy`'s external/workload client protocol-compatibility surfaces. All intra-cluster peer-to-peer RPCs (`hub-api`, `svc-*` services, `nest-lake-query`, `nest-widecolumn`) remain strictly Tonic gRPC-only (plus `:9090` health/metrics HTTP where configured), and all `security.md` / `critical-rules.md` controls (auth/authz, tenant isolation, TLS 1.2+, OTel 3-signal observability, rootless containers, Tetragon/Cilium/PSA) still apply.

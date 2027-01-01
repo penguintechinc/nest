@@ -7,7 +7,7 @@
 // signer in either of them.
 //
 // The signature scheme is used unmodified by every S3-compatible provider
-// (DigitalOcean Spaces, Vultr Object Storage, Linode Object Storage, MinIO,
+// (DigitalOcean Spaces, Vultr Object Storage, Linode Object Storage, nest-objects,
 // Ceph RGW), which differ only in endpoint host and region string.
 package sigv4
 

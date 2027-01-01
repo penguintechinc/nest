@@ -1,0 +1,18 @@
+Nest svc-query — Third-Party Software Notices
+=============================================
+
+This container image includes Rust dependencies licensed under permissive
+open-source licenses (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
+Zlib, Unicode-3.0, CDLA-Permissive-2.0), verified via `cargo deny check`
+against the repository's `deny.toml` policy.
+
+Key direct dependencies:
+- tokio (MIT)
+- kube / k8s-openapi (Apache-2.0)
+- tonic / prost (MIT / Apache-2.0)
+- axum (MIT)
+- opentelemetry / opentelemetry-sdk / opentelemetry-otlp (Apache-2.0)
+- prometheus (Apache-2.0)
+- serde / serde_json / serde-saphyr (MIT / Apache-2.0)
+- tracing / tracing-subscriber (MIT)
+- thiserror / anyhow (MIT / Apache-2.0)

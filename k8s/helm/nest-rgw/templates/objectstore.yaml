@@ -24,3 +24,37 @@ spec:
   security:
     {{- toYaml .Values.objectStore.security | nindent 4 }}
   {{- end }}
+{{- if and .Values.objectStore.archivePool .Values.objectStore.archivePool.enabled }}
+---
+apiVersion: ceph.rook.io/v1
+kind: CephObjectStore
+metadata:
+  name: {{ .Values.objectStore.archivePool.name }}
+  namespace: {{ .Values.objectStore.namespace }}
+  labels:
+    {{- include "nest-rgw.labels" . | nindent 4 }}
+    nest.penguintech.io/storage-class: archive
+spec:
+  metadataPool:
+    {{- toYaml .Values.objectStore.metadataPool | nindent 4 }}
+  dataPool:
+    failureDomain: {{ .Values.objectStore.archivePool.failureDomain }}
+    deviceClass: {{ .Values.objectStore.archivePool.deviceClass }}
+    erasureCoded:
+      dataChunks: {{ .Values.objectStore.archivePool.erasureCoded.dataChunks }}
+      codingChunks: {{ .Values.objectStore.archivePool.erasureCoded.codingChunks }}
+  preservePoolsOnDelete: {{ .Values.objectStore.preservePoolsOnDelete }}
+  gateway:
+    sslCertificateRef: {{ .Values.objectStore.gateway.sslCertificateRef }}
+    port: {{ .Values.objectStore.gateway.port }}
+    securePort: {{ .Values.objectStore.gateway.securePort }}
+    instances: {{ .Values.objectStore.gateway.instances }}
+    {{- if .Values.objectStore.gateway.resources }}
+    resources:
+      {{- toYaml .Values.objectStore.gateway.resources | nindent 6 }}
+    {{- end }}
+  {{- if .Values.objectStore.security }}
+  security:
+    {{- toYaml .Values.objectStore.security | nindent 4 }}
+  {{- end }}
+{{- end }}

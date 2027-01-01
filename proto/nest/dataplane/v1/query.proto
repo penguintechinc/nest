@@ -1,0 +1,143 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+import "nest/dataplane/v1/common.proto";
+
+// Unified SQL and data-lake query execution service backed by nest-db-proxy
+// (OLTP engines) and nest-lake-query (DuckDB / Trino).
+service QueryService {
+  // Execute SQL and stream Arrow IPC schema + RecordBatch frames + trailing stats.
+  rpc ExecuteStream(ExecuteQueryRequest) returns (stream ArrowBatchChunk);
+  // Execute a bounded query returning all Arrow IPC frames in a single response.
+  rpc ExecuteUnary(ExecuteQueryRequest) returns (ExecuteUnaryResponse);
+  // Submit an asynchronous Athena-compatible data-lake query job.
+  rpc SubmitAsyncJob(SubmitAsyncJobRequest) returns (SubmitAsyncJobResponse);
+  // Poll status and execution statistics for an async query job.
+  rpc GetAsyncJob(GetAsyncJobRequest) returns (GetAsyncJobResponse);
+  // Fetch paginated Arrow IPC results for a succeeded async query job.
+  rpc FetchAsyncResults(FetchAsyncResultsRequest) returns (FetchAsyncResultsResponse);
+  // Cancel a queued or running async query job.
+  rpc CancelAsyncJob(CancelAsyncJobRequest) returns (CancelAsyncJobResponse);
+}
+
+enum QueryEngine {
+  QUERY_ENGINE_UNSPECIFIED = 0;
+  QUERY_ENGINE_POSTGRES = 1;
+  QUERY_ENGINE_MARIADB = 2;
+  QUERY_ENGINE_DUCKDB = 3;
+  QUERY_ENGINE_TRINO = 4;
+  QUERY_ENGINE_CLICKHOUSE = 5;
+}
+
+enum AsyncJobState {
+  ASYNC_JOB_STATE_UNSPECIFIED = 0;
+  ASYNC_JOB_STATE_QUEUED = 1;
+  ASYNC_JOB_STATE_RUNNING = 2;
+  ASYNC_JOB_STATE_SUCCEEDED = 3;
+  ASYNC_JOB_STATE_FAILED = 4;
+  ASYNC_JOB_STATE_CANCELLED = 5;
+}
+
+message QueryParameter {
+  string name = 1;
+  oneof value {
+    string string_value = 2;
+    int64 int_value = 3;
+    double double_value = 4;
+    bool bool_value = 5;
+    bytes bytes_value = 6;
+  }
+}
+
+message QueryExecutionStats {
+  uint64 bytes_scanned = 1;
+  uint64 rows_returned = 2;
+  uint64 execution_time_ms = 3;
+  QueryEngine engine_used = 4;
+  bool cache_hit = 5;
+}
+
+message ExecuteQueryRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string sql = 4;
+  repeated QueryParameter parameters = 5;
+  uint32 max_rows = 6;
+  uint32 timeout_ms = 7;
+  QueryEngine preferred_engine = 8;
+}
+
+message ArrowBatchChunk {
+  string api_version = 1;
+  oneof payload {
+    bytes arrow_ipc_schema = 2;
+    bytes arrow_ipc_batch = 3;
+    QueryExecutionStats stats = 4;
+  }
+}
+
+message ExecuteUnaryResponse {
+  string api_version = 1;
+  bytes arrow_ipc_schema = 2;
+  repeated bytes arrow_ipc_batches = 3;
+  QueryExecutionStats stats = 4;
+}
+
+message SubmitAsyncJobRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string sql = 4;
+  repeated QueryParameter parameters = 5;
+  string warehouse_uuid = 6;
+  string output_prefix = 7;
+}
+
+message SubmitAsyncJobResponse {
+  string api_version = 1;
+  string job_uuid = 2;
+  AsyncJobState state = 3;
+}
+
+message GetAsyncJobRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string job_uuid = 3;
+}
+
+message GetAsyncJobResponse {
+  string api_version = 1;
+  string job_uuid = 2;
+  AsyncJobState state = 3;
+  QueryExecutionStats stats = 4;
+  string error_message = 5;
+}
+
+message FetchAsyncResultsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string job_uuid = 3;
+  PaginationRequest pagination = 4;
+}
+
+message FetchAsyncResultsResponse {
+  string api_version = 1;
+  bytes arrow_ipc_schema = 2;
+  repeated bytes arrow_ipc_batches = 3;
+  PaginationResponse pagination = 4;
+  QueryExecutionStats stats = 5;
+}
+
+message CancelAsyncJobRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string job_uuid = 3;
+}
+
+message CancelAsyncJobResponse {
+  string api_version = 1;
+  string job_uuid = 2;
+  AsyncJobState state = 3;
+}

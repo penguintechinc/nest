@@ -77,9 +77,9 @@ func controllerSwitchTypes(t *testing.T) []string {
 }
 
 // rustOwnedTypes mirrors the Go rustOwnedTypes() helper: types handed to the
-// Rust svc-streaming service (Phase 1 strangler) which the Go controller
-// skips. They still need a category in the mapping.
-var rustOwnedTypes = []string{"valkey-stream"}
+// Rust services (Phase 1+ strangler) which the Go controller skips. They
+// still need a category in the mapping.
+var rustOwnedTypes = []string{"valkey-stream", "ferretdb", "widecolumn", "queue", "warehouse/duckdb"}
 
 // allDispatchedTypes is every type some controller (Go or Rust) owns; the
 // mapping must cover all of them and nothing else.
@@ -126,7 +126,7 @@ func TestCategoryForType(t *testing.T) {
 
 func TestTypesForCategory(t *testing.T) {
 	got := TypesForCategory(CategoryDatabase)
-	expected := []string{"keyvalue", "mariadb", "mysql", "postgres", "rockfs", "timeseries", "vector"}
+	expected := []string{"ferretdb", "keyvalue", "mariadb", "mysql", "postgres", "rockfs", "timeseries", "vector", "widecolumn"}
 	if len(got) != len(expected) {
 		t.Fatalf("TypesForCategory(CategoryDatabase): got %d types, want %d", len(got), len(expected))
 	}

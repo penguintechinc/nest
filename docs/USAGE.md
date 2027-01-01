@@ -253,7 +253,7 @@ Nest supports three origination modes that define how a DataResource is provisio
 - **Valkey Operator** — Redis-compatible key-value stores
 - **OpenSearch Operator** — dedicated and shared search clusters (SearchPool)
 - **Strimzi** — Kafka clusters
-- **MinIO Operator** — S3-compatible object storage (when Ceph RGW is insufficient)
+- **`nest-objects` (over Rook-Ceph RGW)** — PQC-encrypted S3-compatible object storage with 3-tier CRUSH placement and `ARCHIVE` tiering
 
 **All features available in managed mode:**
 

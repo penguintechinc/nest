@@ -12,3 +12,4 @@ resources:
   - webhooksubscription.yaml
   - operation.yaml
   - searchpool.yaml
+  - datapool.yaml

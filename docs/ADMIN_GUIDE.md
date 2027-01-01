@@ -395,7 +395,7 @@ BACKUP_S3_BUCKET=nest-backups
 BACKUP_S3_REGION=us-east-1
 BACKUP_S3_ACCESS_KEY=<secret>
 BACKUP_S3_SECRET_KEY=<secret>
-BACKUP_S3_ENDPOINT=https://s3.amazonaws.com   # Override for MinIO/Ceph
+BACKUP_S3_ENDPOINT=https://s3.amazonaws.com   # Override for Rook-Ceph RGW / s3-compat
 ```
 
 **NFS:**

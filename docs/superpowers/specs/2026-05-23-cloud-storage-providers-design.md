@@ -10,7 +10,7 @@
 
 Add first-class storage provider support for DigitalOcean, Vultr, and Linode (Akamai Cloud), plus a generic S3-compatible provider pathway. This is the primary feature of the v1.2.x minor release.
 
-Each new provider supports both object storage (S3-compatible wire protocol) and block volumes (native REST API). The generic `s3-compat` provider covers any S3-compatible endpoint (Cloudflare R2, Wasabi, Backblaze B2, MinIO, etc.).
+Each new provider supports both object storage (S3-compatible wire protocol) and block volumes (native REST API). The generic `s3-compat` provider covers any S3-compatible endpoint (Cloudflare R2, Wasabi, Backblaze B2, Rook-Ceph RGW, etc.).
 
 ---
 
@@ -112,7 +112,7 @@ Handles object buckets only against any S3-wire-protocol endpoint.
 
 - `ExternalSpec.Endpoint` is **required** (e.g. `https://ewr1.vultrobjects.com`)
 - Credentials from K8s Secret: `access_key` + `secret_key`
-- `ExternalSpec.Extra["path_style"] = "true"` enables path-style URLs (MinIO, some self-hosted)
+- `ExternalSpec.Extra["path_style"] = "true"` enables path-style URLs (Rook-Ceph RGW, some self-hosted S3-compat endpoints)
 - `ProvisionObjectBucket`: `PUT /<bucket>` with S3 XML CreateBucketConfiguration
 - `DeprovisionObjectBucket`: `DELETE /<bucket>`; returns clear error if bucket is non-empty rather than silently failing (surfaces as `PhaseFailed` in DataResource status)
 - Block volume methods return `fmt.Errorf("s3-compat provider does not support block volumes")`
@@ -124,7 +124,7 @@ Handles object buckets only against any S3-wire-protocol endpoint.
 | Cloudflare R2 | `https://<account-id>.r2.cloudflarestorage.com` |
 | Wasabi | `https://s3.wasabisys.com` |
 | Backblaze B2 | `https://s3.us-west-004.backblazeb2.com` |
-| MinIO | `https://minio.internal` + `path_style=true` |
+| Rook-Ceph RGW / `nest-objects` | `https://s3.internal` + `path_style=true` |
 
 ---
 

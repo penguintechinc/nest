@@ -16,14 +16,13 @@ import (
 // ACCEPTED — which is the whole question, since the previous implementation
 // sent unsigned requests that every real provider rejects with 403.
 //
-// MinIO enforces SigV4 exactly as S3 does, so it validates the signer without
-// needing a cloud account or incurring cost.
+// A local Rook-Ceph RGW / nest-objects S3-compat harness enforces SigV4
+// exactly as S3 does, so it validates the signer without needing a cloud
+// account or incurring cost.
 //
-//	docker run -d --name nest-sigv4-minio -p 19000:9000 \
-//	  -e MINIO_ROOT_USER=nesttestkey -e MINIO_ROOT_PASSWORD=nesttestsecret123 \
-//	  minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
-//
-//	go test -tags=integration ./pkg/provider/ -run TestIntegrationS3Compat
+//	S3_TEST_ENDPOINT=http://127.0.0.1:19000 \
+//	S3_TEST_ACCESS_KEY=nesttestkey S3_TEST_SECRET_KEY=nesttestsecret123 \
+//	  go test -tags=integration ./pkg/provider/ -run TestIntegrationS3Compat
 //
 // Override the defaults with S3_TEST_ENDPOINT / S3_TEST_ACCESS_KEY /
 // S3_TEST_SECRET_KEY to point at DigitalOcean Spaces, Vultr, Linode, or any

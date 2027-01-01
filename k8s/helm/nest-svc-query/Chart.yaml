@@ -1,0 +1,12 @@
+apiVersion: v2
+name: nest-svc-query
+description: Rust kube-rs analytics controller reconciling Trino, DuckDB, Iceberg, ClickHouse, and Search DataResources
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/penguintechinc/nest
+sources:
+  - https://github.com/penguintechinc/nest
+maintainers:
+  - name: PenguinTech
+    email: devops@penguintech.io

@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+import "nest/dataplane/v1/common.proto";
+
+// Security Token Service exchanging OIDC JWTs or SPIFFE SVIDs for short-lived
+// scoped data-plane credentials.
+service StsService {
+  // Exchange a validated OIDC web-identity JWT for temporary credentials (ttl_secs <= 3600).
+  rpc AssumeWithWebIdentity(AssumeWithWebIdentityRequest) returns (AssumeRoleResponse);
+  // Exchange a verified mTLS SPIFFE X.509-SVID for temporary credentials (ttl_secs <= 3600).
+  rpc AssumeWithSpiffeSvid(AssumeWithSpiffeSvidRequest) returns (AssumeRoleResponse);
+}
+
+message TemporaryCredentials {
+  string access_key_id = 1;
+  string secret_access_key = 2;
+  string session_token = 3;
+  int64 expires_at_unix_ms = 4;
+}
+
+message AssumeWithWebIdentityRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string web_identity_token = 3;
+  string role_session_name = 4;
+  // Requested credential lifetime in seconds; MUST be <= 3600.
+  uint32 ttl_secs = 5;
+  repeated string resource_scopes = 6;
+}
+
+message AssumeWithSpiffeSvidRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string spiffe_id = 3;
+  // Requested credential lifetime in seconds; MUST be <= 3600.
+  uint32 ttl_secs = 4;
+  repeated string resource_scopes = 5;
+}
+
+message AssumeRoleResponse {
+  string api_version = 1;
+  TemporaryCredentials credentials = 2;
+  string assumed_tenant_uuid = 3;
+}

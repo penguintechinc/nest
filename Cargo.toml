@@ -1,6 +1,18 @@
 [workspace]
 resolver = "2"
-members = ["crates/nest-gating", "crates/nest-storage-provider", "services/svc-streaming", "services/svc-storage"]
+members = [
+  "crates/nest-dataplane-proto",
+  "crates/nest-datapool-types",
+  "crates/nest-gating",
+  "crates/nest-lake-query",
+  "crates/nest-objects",
+  "crates/nest-pg-slice",
+  "crates/nest-storage-provider",
+  "crates/nest-widecolumn",
+  "services/svc-query",
+  "services/svc-streaming",
+  "services/svc-storage",
+]
 exclude = ["pkg/sdk/rust"]
 
 [workspace.package]

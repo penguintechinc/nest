@@ -830,6 +830,8 @@ components:
           timeseries,
           vector,
           rockfs,
+          ferretdb,
+          widecolumn,
           object,
           s3,
           gcs,
@@ -851,20 +853,24 @@ components:
           linode-block,
           kafka,
           valkey-stream,
+          queue,
           search,
           clickhouse,
           warehouse/trino,
           lakehouse/iceberg,
+          warehouse/duckdb,
         ]
       description: >-
-        Storage resource type. Exactly the 32 engine strings in the
+        Storage resource type. Exactly the 36 engine strings in the
         type->category SSOT (apis/v1/categories.yaml), grouped there into
         the six categories: database (postgres, mariadb, mysql, keyvalue,
-        timeseries, vector, rockfs), object (object, s3, gcs, azure-blob, do-spaces,
+        timeseries, vector, rockfs [deprecated: use ferretdb], ferretdb,
+        widecolumn), object (object, s3, gcs, azure-blob, do-spaces,
         vultr-object, linode-object, s3-compat), volume (pvc/block,
         pvc/file, nfs, iscsi, filesystem, ebs, azure-disk, gcp-disk, do-volume,
-        vultr-block, linode-block), streaming (kafka, valkey-stream),
-        search (search), analytics (clickhouse, warehouse/trino, lakehouse/iceberg).
+        vultr-block, linode-block), streaming (kafka, valkey-stream, queue),
+        search (search), analytics (clickhouse, warehouse/trino,
+        lakehouse/iceberg, warehouse/duckdb).
 
     Category:
       type: string

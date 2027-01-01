@@ -1,0 +1,144 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: datapools.nest.penguintech.io
+  labels:
+    app.kubernetes.io/part-of: nest
+spec:
+  group: nest.penguintech.io
+  names:
+    kind: DataPool
+    listKind: DataPoolList
+    plural: datapools
+    singular: datapool
+    shortNames: [dp]
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Engine
+          type: string
+          jsonPath: .spec.engineType
+        - name: Tier
+          type: string
+          jsonPath: .spec.tier
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Tenants
+          type: integer
+          jsonPath: .status.tenantCount
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [engineType, tier]
+              x-kubernetes-validations:
+                - message: "spec.engineType must be a supported DataPool engine"
+                  rule: "self.engineType in ['postgres','mariadb','valkey','object','iceberg','widecolumn','clickhouse','kafka','search','trino']"
+                - message: "spec.tier must be free, professional, or enterprise"
+                  rule: "self.tier in ['free','professional','enterprise']"
+                - message: "spec.maxTenants must be >= 1"
+                  rule: "self.maxTenants >= 1"
+                - message: "spec.replicas must be >= 1"
+                  rule: "self.replicas >= 1"
+              properties:
+                engineType:
+                  type: string
+                  enum:
+                    - postgres
+                    - mariadb
+                    - valkey
+                    - object
+                    - iceberg
+                    - widecolumn
+                    - clickhouse
+                    - kafka
+                    - search
+                    - trino
+                  description: "Backing engine hosted by this shared DataPool."
+                tier:
+                  type: string
+                  enum: [free, professional, enterprise]
+                  description: "License tier this shared pool serves."
+                replicas:
+                  type: integer
+                  format: int32
+                  default: 3
+                  minimum: 1
+                  description: "Number of pool replicas (e.g., 1 primary + N read replicas)."
+                diskSizeGi:
+                  type: integer
+                  format: int64
+                  default: 1000
+                  minimum: 10
+                  description: "Storage capacity per pool member in GiB."
+                storageClass:
+                  type: string
+                  default: "nest-block"
+                  description: "Kubernetes StorageClass for pool volumes."
+                namespace:
+                  type: string
+                  default: "nest-pools"
+                  description: "Target namespace hosting the pool workload."
+                maxTenants:
+                  type: integer
+                  format: int32
+                  default: 250
+                  minimum: 1
+                  description: "Maximum tenant slices admitted before spilling to another pool."
+                maxSliceStorageGi:
+                  type: integer
+                  format: int64
+                  default: 50
+                  minimum: 1
+                  description: "Maximum storage allocation per tenant slice in GiB."
+                imageDigest:
+                  type: string
+                  description: "Digest-pinned container image reference for the pool engine."
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Provisioning, Running, Draining, Degraded, Failed]
+                tenantCount:
+                  type: integer
+                  format: int32
+                allocatedStorageGi:
+                  type: integer
+                  format: int64
+                primaryEndpoint:
+                  type: string
+                readEndpoint:
+                  type: string
+                adminCredentialsSecret:
+                  type: string
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time

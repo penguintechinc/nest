@@ -1,6 +1,6 @@
 apiVersion: v2
 name: nest-ferretdb
-description: FerretDB deployment for Nest (MongoDB wire protocol on PostgreSQL)
+description: FerretDB v2 deployment for Nest (MongoDB wire protocol on PG17 pg_documentdb)
 type: application
-version: 0.1.0
-appVersion: "1.24.0"
+version: 0.2.0
+appVersion: "2.1.0"

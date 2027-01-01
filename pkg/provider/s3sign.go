@@ -8,7 +8,7 @@ import (
 )
 
 // S3-compatible object storage (DigitalOcean Spaces, Vultr Object Storage,
-// Linode Object Storage, MinIO, Ceph RGW) authenticates with AWS Signature
+// Linode Object Storage, Rook-Ceph RGW, nest-objects) authenticates with AWS Signature
 // Version 4 using an access key / secret key pair.
 //
 // Those keys are issued SEPARATELY from the provider's management API token.

@@ -1,10 +1,13 @@
 //! Nest svc-storage: DataResource storage controller for object/volume
 //! categories. Reconciles external cloud storage via `nest-storage-provider`.
 
+#![forbid(unsafe_code)]
+
 pub mod categories;
 pub mod config;
 pub mod controller;
 pub mod crd;
+pub mod darkdrive;
 pub mod error;
 pub mod finalizer;
 pub mod gate;

@@ -39,10 +39,10 @@ func TestCRDCELMatchesMapping(t *testing.T) {
 }
 
 // TestStreamingCategoryIncludesValkeyStream asserts the streaming category's
-// SSOT membership and CRD CEL clause both include valkey-stream alongside
-// kafka (Phase 1 svc-streaming Task 6: Valkey Streams strangler engine).
+// SSOT membership and CRD CEL clause include queue and valkey-stream alongside
+// kafka.
 func TestStreamingCategoryIncludesValkeyStream(t *testing.T) {
-	want := []string{"kafka", "valkey-stream"}
+	want := []string{"kafka", "queue", "valkey-stream"}
 	got := TypesForCategory(CategoryStreaming)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("TypesForCategory(CategoryStreaming) = %v, want %v", got, want)

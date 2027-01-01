@@ -34,6 +34,12 @@ pub struct DataResourceSpec {
     pub category: Option<String>,
     /// Owning tenant ID (mandatory).
     pub tenant: String,
+    /// Consumption mode: `shared` (warm DataPool slice) or `dedicated` (isolated cluster).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Optional target `DataPool` name when `mode == "shared"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_ref: Option<String>,
     /// Origination mode: `managed`, `imported`, or `external`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origination: Option<String>,
@@ -230,6 +236,8 @@ pub(crate) mod fixtures {
                 r#type: ty.to_string(),
                 category: None,
                 tenant: tenant.to_string(),
+                mode: None,
+                pool_ref: None,
                 origination: None,
                 size: None,
                 tls: None,
@@ -251,11 +259,14 @@ mod tests {
     #[test]
     fn spec_roundtrips_go_json() {
         let spec: DataResourceSpec = serde_json::from_value(serde_json::json!({
-            "type":"ebs","tenant":"t","origination":"external","deletionPolicy":"Delete",
+            "type":"ebs","tenant":"t","mode":"shared","poolRef":"nest-object-shared-01",
+            "origination":"external","deletionPolicy":"Delete",
             "tls":{"atRestKMSID":"k1"},
             "external":{"provider":"aws","resourceId":"vol-1","credentialSecret":"c",
                         "blockVolume":{"sizeGB":50,"multiAttach":true},"extra":{"a":"b"}}}))
         .unwrap();
+        assert_eq!(spec.mode.as_deref(), Some("shared"));
+        assert_eq!(spec.pool_ref.as_deref(), Some("nest-object-shared-01"));
         assert_eq!(spec.policy(), DeletionPolicy::Delete);
         assert_eq!(
             spec.external

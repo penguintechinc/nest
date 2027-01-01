@@ -1,0 +1,238 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+import "nest/dataplane/v1/common.proto";
+
+// PQC-encrypted object storage service backed by crates/nest-objects over Rook-Ceph.
+service ObjectService {
+  // Upload an object via client stream: initial metadata frame followed by chunks <= 1 MiB.
+  rpc PutObject(stream PutObjectChunk) returns (PutObjectResponse);
+  // Stream object metadata followed by decrypted payload chunks (supports ByteRange).
+  rpc GetObject(GetObjectRequest) returns (stream GetObjectChunk);
+  // Retrieve object metadata without streaming object payload bytes.
+  rpc HeadObject(HeadObjectRequest) returns (HeadObjectResponse);
+  // Delete an object or create a delete marker subject to WORM retention checks.
+  rpc DeleteObject(DeleteObjectRequest) returns (DeleteObjectResponse);
+  // List objects in a bucket with optional prefix and delimiter pagination.
+  rpc ListObjectsV2(ListObjectsV2Request) returns (ListObjectsV2Response);
+  // Initiate a multipart upload session.
+  rpc CreateMultipartUpload(CreateMultipartUploadRequest) returns (CreateMultipartUploadResponse);
+  // Stream a single multipart upload part (initial metadata followed by chunks <= 1 MiB).
+  rpc UploadPart(stream UploadPartChunk) returns (UploadPartResponse);
+  // Finalize a multipart upload from ordered part ETags.
+  rpc CompleteMultipartUpload(CompleteMultipartUploadRequest) returns (CompleteMultipartUploadResponse);
+  // Abort an in-progress multipart upload and discard staged parts.
+  rpc AbortMultipartUpload(AbortMultipartUploadRequest) returns (AbortMultipartUploadResponse);
+  // Thaw an ARCHIVE-class object into Tier-0 NVMe cache for restore_days.
+  rpc RestoreArchiveObject(RestoreArchiveObjectRequest) returns (RestoreArchiveObjectResponse);
+}
+
+message PutObjectMetadata {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  string content_type = 5;
+  map<string, string> user_metadata = 6;
+  StorageClass storage_class = 7;
+  bool if_none_match_star = 8;
+  string if_match_etag = 9;
+  ObjectLockMode object_lock_mode = 10;
+  int64 retain_until_unix_ms = 11;
+  bool legal_hold = 12;
+  uint64 expected_size_bytes = 13;
+}
+
+message PutObjectChunk {
+  string api_version = 1;  // required: "v1"
+  oneof frame {
+    PutObjectMetadata metadata = 2;
+    // Subsequent payload frames MUST be <= 1 MiB (1,048,576 bytes).
+    bytes payload = 3;
+  }
+}
+
+message PutObjectResponse {
+  string api_version = 1;
+  string etag = 2;
+  string version_id = 3;
+  uint64 bytes_written = 4;
+  StorageClass storage_class = 5;
+}
+
+message GetObjectRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  optional ByteRange range = 5;
+  string version_id = 6;
+  string if_match_etag = 7;
+}
+
+message ObjectMetadata {
+  string etag = 1;
+  string content_type = 2;
+  uint64 content_length = 3;
+  int64 last_modified_unix_ms = 4;
+  StorageClass storage_class = 5;
+  ObjectLockMode object_lock_mode = 6;
+  int64 retain_until_unix_ms = 7;
+  bool legal_hold = 8;
+  map<string, string> user_metadata = 9;
+  bool archive_restored = 10;
+  int64 restore_expiry_unix_ms = 11;
+}
+
+message GetObjectChunk {
+  string api_version = 1;
+  oneof frame {
+    ObjectMetadata metadata = 2;
+    bytes payload = 3;
+  }
+}
+
+message HeadObjectRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  string version_id = 5;
+}
+
+message HeadObjectResponse {
+  string api_version = 1;
+  ObjectMetadata metadata = 2;
+}
+
+message DeleteObjectRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  string version_id = 5;
+  bool bypass_governance_retention = 6;
+}
+
+message DeleteObjectResponse {
+  string api_version = 1;
+  bool deleted = 2;
+  string delete_marker_version_id = 3;
+}
+
+message ListObjectsV2Request {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string prefix = 4;
+  string delimiter = 5;
+  PaginationRequest pagination = 6;
+}
+
+message ObjectSummary {
+  string key = 1;
+  string etag = 2;
+  uint64 size_bytes = 3;
+  int64 last_modified_unix_ms = 4;
+  StorageClass storage_class = 5;
+}
+
+message ListObjectsV2Response {
+  string api_version = 1;
+  repeated ObjectSummary objects = 2;
+  repeated string common_prefixes = 3;
+  PaginationResponse pagination = 4;
+}
+
+message CreateMultipartUploadRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  string content_type = 5;
+  StorageClass storage_class = 6;
+  map<string, string> user_metadata = 7;
+  ObjectLockMode object_lock_mode = 8;
+  int64 retain_until_unix_ms = 9;
+}
+
+message CreateMultipartUploadResponse {
+  string api_version = 1;
+  string upload_id = 2;
+}
+
+message UploadPartMetadata {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  string upload_id = 5;
+  uint32 part_number = 6;
+  uint64 expected_size_bytes = 7;
+}
+
+message UploadPartChunk {
+  string api_version = 1;  // required: "v1"
+  oneof frame {
+    UploadPartMetadata metadata = 2;
+    // Subsequent payload frames MUST be <= 1 MiB (1,048,576 bytes).
+    bytes payload = 3;
+  }
+}
+
+message UploadPartResponse {
+  string api_version = 1;
+  uint32 part_number = 2;
+  string etag = 3;
+}
+
+message CompletedPart {
+  uint32 part_number = 1;
+  string etag = 2;
+}
+
+message CompleteMultipartUploadRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  string upload_id = 5;
+  repeated CompletedPart parts = 6;
+  bool if_none_match_star = 7;
+}
+
+message CompleteMultipartUploadResponse {
+  string api_version = 1;
+  string etag = 2;
+  string version_id = 3;
+  uint64 total_bytes = 4;
+}
+
+message AbortMultipartUploadRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  string upload_id = 5;
+}
+
+message AbortMultipartUploadResponse {
+  string api_version = 1;
+  bool aborted = 2;
+}
+
+message RestoreArchiveObjectRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string bucket_uuid = 3;
+  string key = 4;
+  uint32 restore_days = 5;
+  string version_id = 6;
+}
+
+message RestoreArchiveObjectResponse {
+  string api_version = 1;
+  bool restore_accepted = 2;
+  bool already_restored = 3;
+}

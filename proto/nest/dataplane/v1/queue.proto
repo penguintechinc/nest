@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+import "nest/dataplane/v1/common.proto";
+
+// Transactional message queue service backed by pgmq on CNPG PG17.
+service QueueService {
+  // Create a queue on a tenant's DataPool(postgres) slice.
+  rpc CreateQueue(CreateQueueRequest) returns (CreateQueueResponse);
+  // Delete a queue and its backing pgmq table/archive.
+  rpc DeleteQueue(DeleteQueueRequest) returns (DeleteQueueResponse);
+  // Enqueue a single message with optional delay and deduplication ID.
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  // Enqueue up to a bounded batch of messages atomically.
+  rpc SendMessageBatch(SendMessageBatchRequest) returns (SendMessageBatchResponse);
+  // Dequeue up to max_messages with visibility timeout lease.
+  rpc ReceiveMessages(ReceiveMessagesRequest) returns (ReceiveMessagesResponse);
+  // Extend or reset the visibility timeout lease of an in-flight message.
+  rpc ChangeMessageVisibility(ChangeMessageVisibilityRequest) returns (ChangeMessageVisibilityResponse);
+  // Delete an acknowledged message permanently from the queue.
+  rpc AckMessage(AckMessageRequest) returns (AckMessageResponse);
+  // Move a message to the pgmq archive table instead of deleting it.
+  rpc ArchiveMessage(ArchiveMessageRequest) returns (ArchiveMessageResponse);
+  // Retrieve queue depth and configuration attributes.
+  rpc GetQueueAttributes(GetQueueAttributesRequest) returns (GetQueueAttributesResponse);
+}
+
+message CreateQueueRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_name = 4;
+  uint32 default_visibility_timeout_secs = 5;
+  bool fifo = 6;
+}
+
+message CreateQueueResponse {
+  string api_version = 1;
+  string queue_uuid = 2;
+}
+
+message DeleteQueueRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+}
+
+message DeleteQueueResponse {
+  string api_version = 1;
+  bool deleted = 2;
+}
+
+message SendMessageRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+  bytes body = 5;
+  uint32 delay_secs = 6;
+  map<string, string> attributes = 7;
+  string deduplication_id = 8;
+}
+
+message SendMessageResponse {
+  string api_version = 1;
+  uint64 message_id = 2;
+}
+
+message BatchMessageEntry {
+  string entry_id = 1;
+  bytes body = 2;
+  uint32 delay_secs = 3;
+  map<string, string> attributes = 4;
+  string deduplication_id = 5;
+}
+
+message SendMessageBatchRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+  repeated BatchMessageEntry entries = 5;
+}
+
+message BatchMessageResult {
+  string entry_id = 1;
+  uint64 message_id = 2;
+  ErrorDetail error = 3;
+}
+
+message SendMessageBatchResponse {
+  string api_version = 1;
+  repeated BatchMessageResult results = 2;
+}
+
+message ReceiveMessagesRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+  uint32 max_messages = 5;
+  uint32 visibility_timeout_secs = 6;
+  uint32 wait_time_secs = 7;
+}
+
+message QueueMessage {
+  uint64 message_id = 1;
+  uint32 read_count = 2;
+  int64 enqueued_at_unix_ms = 3;
+  int64 vt_unix_ms = 4;
+  bytes body = 5;
+  map<string, string> attributes = 6;
+}
+
+message ReceiveMessagesResponse {
+  string api_version = 1;
+  repeated QueueMessage messages = 2;
+}
+
+message ChangeMessageVisibilityRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+  uint64 message_id = 5;
+  uint32 visibility_timeout_secs = 6;
+}
+
+message ChangeMessageVisibilityResponse {
+  string api_version = 1;
+  int64 vt_unix_ms = 2;
+}
+
+message AckMessageRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+  uint64 message_id = 5;
+}
+
+message AckMessageResponse {
+  string api_version = 1;
+  bool acked = 2;
+}
+
+message ArchiveMessageRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+  uint64 message_id = 5;
+}
+
+message ArchiveMessageResponse {
+  string api_version = 1;
+  bool archived = 2;
+}
+
+message GetQueueAttributesRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string queue_uuid = 4;
+}
+
+message GetQueueAttributesResponse {
+  string api_version = 1;
+  uint64 approximate_messages = 2;
+  uint64 approximate_in_flight = 3;
+  uint64 approximate_archived = 4;
+  uint32 default_visibility_timeout_secs = 5;
+  bool fifo = 6;
+}
