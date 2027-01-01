@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
-import threading
+import datetime
+import ipaddress
 import uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from concurrent import futures
 from unittest.mock import AsyncMock, patch
 
+import grpc
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from joserfc import jwe, jwt
+from joserfc.jwk import ECKey
 from webhooks.contract import EventType, ResourceKind
 from webhooks.crd_store import (
     MemoryWebhookStore,
@@ -15,6 +23,7 @@ from webhooks.crd_store import (
     validate_subscription_url,
 )
 from webhooks.emitter import build_dataresource_event, emit_webhook_event
+from webhooks.proto.webhooks.v1 import webhooks_pb2, webhooks_pb2_grpc
 
 TENANT_UUID = "22222222-2222-4222-8222-222222222222"
 OTHER_TENANT_UUID = "99999999-9999-4999-8999-999999999999"
@@ -206,26 +215,117 @@ def test_build_dataresource_event_mapping():
     )
 
 
+def _write_test_mtls_and_jwt_keys(tmp_path):
+    """Generate self-signed ECC P-256 mTLS cert/key and JWT signing/recipient keys."""
+    tls_key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(tls_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=1))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.DNSName("localhost"),
+                    x509.IPAddress(ipaddress.IPv6Address("::1")),
+                    x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
+                ]
+            ),
+            critical=False,
+        )
+        .sign(tls_key, hashes.SHA256())
+    )
+    cert_pem = cert.public_bytes(serialization.Encoding.PEM)
+    key_pem = tls_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    cert_path = tmp_path / "tls.crt"
+    key_path = tmp_path / "tls.key"
+    cert_path.write_bytes(cert_pem)
+    key_path.write_bytes(key_pem)
+
+    sign_key = ec.generate_private_key(ec.SECP256R1())
+    sign_priv_path = tmp_path / "jwt-sign.pem"
+    sign_priv_path.write_bytes(
+        sign_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    sign_pub_jwk = ECKey.import_key(
+        sign_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    )
+
+    rec_key = ec.generate_private_key(ec.SECP256R1())
+    rec_pub_path = tmp_path / "jwt-rec-pub.pem"
+    rec_pub_path.write_bytes(
+        rec_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    )
+    rec_priv_jwk = ECKey.import_key(
+        rec_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return {
+        "cert_pem": cert_pem,
+        "key_pem": key_pem,
+        "cert_path": str(cert_path),
+        "key_path": str(key_path),
+        "sign_priv_path": str(sign_priv_path),
+        "sign_pub_jwk": sign_pub_jwk,
+        "rec_pub_path": str(rec_pub_path),
+        "rec_priv_jwk": rec_priv_jwk,
+    }
+
+
 @pytest.mark.asyncio
-async def test_emit_webhook_event_posts_exact_bytes(monkeypatch):
-    received: list[bytes] = []
+async def test_emit_webhook_event_sends_grpc_mtls_with_nested_jwe(
+    monkeypatch, tmp_path
+):
+    keys = _write_test_mtls_and_jwt_keys(tmp_path)
+    received: list[tuple[webhooks_pb2.IngestEventRequest, dict[str, str]]] = []
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length", "0"))
-            received.append(self.rfile.read(length))
-            self.send_response(202)
-            self.end_headers()
+    class Servicer(webhooks_pb2_grpc.WebhookDispatcherServiceServicer):
+        def IngestEvent(self, request, context):
+            meta = dict(context.invocation_metadata())
+            received.append((request, meta))
+            return webhooks_pb2.IngestEventResponse(
+                accepted=True, event_id=request.event_id
+            )
 
-        def log_message(self, format, *args):  # noqa: A002
-            return
-
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    webhooks_pb2_grpc.add_WebhookDispatcherServiceServicer_to_server(Servicer(), server)
+    creds = grpc.ssl_server_credentials(
+        [(keys["key_pem"], keys["cert_pem"])],
+        root_certificates=keys["cert_pem"],
+        require_client_auth=True,
+    )
+    port = server.add_secure_port("[::1]:0", creds)
+    server.start()
     try:
+        monkeypatch.setenv("WEBHOOK_DISPATCHER_GRPC_TARGET", f"localhost:{port}")
+        monkeypatch.setenv("NEST_GRPC_TLS_CERT", keys["cert_path"])
+        monkeypatch.setenv("NEST_GRPC_TLS_KEY", keys["key_path"])
+        monkeypatch.setenv("NEST_GRPC_TLS_CLIENT_CA", keys["cert_path"])
+        monkeypatch.setenv("NEST_GRPC_JWT_SIGNING_KEY_PATH", keys["sign_priv_path"])
         monkeypatch.setenv(
-            "WEBHOOK_DISPATCHER_URL", f"http://127.0.0.1:{server.server_port}"
+            "WEBHOOK_DISPATCHER_JWT_RECIPIENT_PUBLIC_KEY_PATH", keys["rec_pub_path"]
         )
         ev = build_dataresource_event(
             action="create",
@@ -236,7 +336,22 @@ async def test_emit_webhook_event_posts_exact_bytes(monkeypatch):
         )
         assert ev is not None
         await emit_webhook_event(ev)
-        assert received == [ev.to_bytes()]
+
+        assert len(received) == 1
+        req, meta = received[0]
+        assert req.api_version == "v1"
+        assert req.payload == ev.to_bytes()
+        assert req.event_id == str(ev.event_id)
+        assert req.tenant_id == TENANT_UUID
+        assert meta["x-nest-tenant"] == TENANT_UUID
+        bearer = meta["authorization"].removeprefix("Bearer ")
+        assert bearer.count(".") == 4
+        unwrapped = jwe.decrypt_compact(bearer, keys["rec_priv_jwk"]).plaintext.decode(
+            "utf-8"
+        )
+        decoded = jwt.decode(unwrapped, keys["sign_pub_jwk"])
+        assert decoded.claims["tenant"] == TENANT_UUID
+        assert decoded.claims["scope"] == "webhooks:write"
+        assert decoded.claims["aud"] == "svc-webhooks"
     finally:
-        server.shutdown()
-        server.server_close()
+        server.stop(grace=0)

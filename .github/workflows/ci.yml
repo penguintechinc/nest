@@ -81,6 +81,9 @@ jobs:
               - 'Cargo.lock'
               - 'crates/**'
               - 'services/svc-streaming/**'
+              - 'services/svc-storage/**'
+              - 'services/svc-webhooks/**'
+              - 'proto/**'
               - 'rust-toolchain.toml'
               - 'deny.toml'
 

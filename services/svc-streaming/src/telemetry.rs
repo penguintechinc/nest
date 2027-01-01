@@ -1,66 +1,30 @@
 //! Observability wiring: `tracing` subscriber bridged to OTLP for logs and
-//! traces, an OTLP metrics pipeline, and a Prometheus registry backing the
-//! secondary `/metrics` scrape surface. Endpoint/service name come from the
-//! standard `OTEL_*` env vars (never hardcoded). A dead exporter never
-//! breaks the controller: batch processors drop on failure.
+//! traces, plus an OTLP metrics pipeline. Endpoint/service name come from
+//! standard `OTEL_*` env vars (never hardcoded). Zero HTTP `/metrics` scrape
+//! surface is exposed on `svc-streaming`.
 
 use std::sync::Arc;
 
 use opentelemetry::metrics::{Counter, Histogram, MeterProvider as _};
 use opentelemetry::KeyValue;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
-use prometheus::{
-    Encoder, HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder,
-};
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// Default `OTEL_SERVICE_NAME`.
 pub const DEFAULT_SERVICE_NAME: &str = "svc-streaming";
 
-/// Reconcile instruments, recorded to both OTel (OTLP) and Prometheus
-/// (`/metrics`) so either transport sees the same signal.
+/// Reconcile instruments exported exclusively over OTel (OTLP push).
 pub struct Metrics {
-    registry: Registry,
-    prom_total: IntCounterVec,
-    prom_duration: HistogramVec,
     otel_total: Counter<u64>,
     otel_duration: Histogram<f64>,
 }
 
 impl Metrics {
-    /// Builds the instruments against `meter_provider` (OTel) and a fresh
-    /// Prometheus registry.
+    /// Builds the OTel instruments against `meter_provider`.
     pub fn new(meter_provider: &SdkMeterProvider) -> Result<Self> {
-        let cfg = |e: prometheus::Error| Error::Config(format!("prometheus: {e}"));
-        let registry = Registry::new();
-        let prom_total = IntCounterVec::new(
-            Opts::new(
-                "svc_streaming_reconcile_total",
-                "Reconcile attempts by result",
-            ),
-            &["result"],
-        )
-        .map_err(cfg)?;
-        let prom_duration = HistogramVec::new(
-            HistogramOpts::new(
-                "svc_streaming_reconcile_duration_seconds",
-                "Reconcile latency in seconds",
-            ),
-            &["result"],
-        )
-        .map_err(cfg)?;
-        registry
-            .register(Box::new(prom_total.clone()))
-            .map_err(cfg)?;
-        registry
-            .register(Box::new(prom_duration.clone()))
-            .map_err(cfg)?;
         let meter = meter_provider.meter("svc-streaming");
         Ok(Self {
-            registry,
-            prom_total,
-            prom_duration,
             otel_total: meter.u64_counter("svc_streaming.reconcile.total").build(),
             otel_duration: meter
                 .f64_histogram("svc_streaming.reconcile.duration")
@@ -72,22 +36,9 @@ impl Metrics {
     /// Records one reconcile outcome (`ok` / `error`) and its duration.
     pub fn record_reconcile(&self, ok: bool, seconds: f64) {
         let result = if ok { "ok" } else { "error" };
-        self.prom_total.with_label_values(&[result]).inc();
-        self.prom_duration
-            .with_label_values(&[result])
-            .observe(seconds);
         let attrs = [KeyValue::new("result", result)];
         self.otel_total.add(1, &attrs);
         self.otel_duration.record(seconds, &attrs);
-    }
-
-    /// Renders the Prometheus text exposition format.
-    pub fn render(&self) -> Result<String> {
-        let mut buf = Vec::new();
-        TextEncoder::new()
-            .encode(&self.registry.gather(), &mut buf)
-            .map_err(|e| Error::Config(format!("prometheus encode: {e}")))?;
-        String::from_utf8(buf).map_err(|e| Error::Config(format!("prometheus utf8: {e}")))
     }
 }
 
@@ -128,13 +79,9 @@ mod tests {
     }
 
     #[test]
-    fn metrics_record_and_render_prometheus_text() {
+    fn metrics_record_does_not_panic() {
         let m = local_metrics().expect("metrics");
         m.record_reconcile(true, 0.25);
         m.record_reconcile(false, 1.0);
-        let text = m.render().expect("render");
-        assert!(text.contains("svc_streaming_reconcile_total{result=\"ok\"} 1"));
-        assert!(text.contains("svc_streaming_reconcile_total{result=\"error\"} 1"));
-        assert!(text.contains("svc_streaming_reconcile_duration_seconds_count"));
     }
 }

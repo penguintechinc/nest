@@ -2,7 +2,7 @@
 # scripts/deploy-beta.sh overrides image.tag via --set at deploy time —
 # the tag below is a placeholder, never hand-edited per release.
 image:
-  tag: "beta-latest"
+  tag: "beta-0"
 
 replicaCount: 1
 
@@ -16,4 +16,14 @@ resources:
 
 env:
   RUST_LOG: info
+  DEPLOYMENT_ENV: beta
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://signoz-otel-collector.signoz.svc.cluster.local:4317"
   OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=beta"
+
+networkPolicy:
+  otelCollector:
+    namespace: signoz
+    matchLabels:
+      app.kubernetes.io/component: otel-collector
+      app.kubernetes.io/instance: signoz
+      app.kubernetes.io/name: signoz

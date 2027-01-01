@@ -1,0 +1,12 @@
+apiVersion: v2
+name: nest-svc-storage
+description: Rust kube-rs controller reconciling object/volume DataResource types (Phase 2a Go-to-Rust strangler)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/penguintechinc/nest
+sources:
+  - https://github.com/penguintechinc/nest
+maintainers:
+  - name: PenguinTech
+    email: devops@penguintech.io

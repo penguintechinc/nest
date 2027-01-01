@@ -1,0 +1,108 @@
+# nest-svc-storage — Rust kube-rs controller for object/volume DataResource
+# types. gRPC-only (ECC P-256 mTLS, native grpc.health.v1 probes, OTLP push
+# observability; zero HTTP endpoints).
+
+image:
+  repository: ghcr.io/penguintechinc/nest/svc-storage
+  tag: "v0.1.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+service:
+  type: ClusterIP
+  port: 9090
+  targetPort: 9090
+
+probes:
+  liveness:
+    command: ["/svc-storage", "healthcheck"]
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    command: ["/svc-storage", "healthcheck"]
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+tls:
+  secretName: nest-svc-storage-tls
+  mountPath: /var/run/nest/tls
+  serverName: localhost
+
+tracing:
+  enabled: true
+  allowedExec:
+    - /svc-storage
+
+env:
+  RUST_LOG: warn
+  DEPLOYMENT_ENV: prod
+  OTEL_SERVICE_NAME: svc-storage
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://nest-otel-collector-opentelemetry-collector.nest.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
+  POSTHOG_HOST: "https://us.i.posthog.com"
+  NEST_GRPC_LISTEN_ADDR: "0.0.0.0:9090"
+  NEST_GRPC_HEALTH_ENDPOINT: "https://127.0.0.1:9090"
+  NEST_GRPC_TLS_CERT: "/var/run/nest/tls/tls.crt"
+  NEST_GRPC_TLS_KEY: "/var/run/nest/tls/tls.key"
+  NEST_GRPC_TLS_CLIENT_CA: "/var/run/nest/tls/ca.crt"
+  NEST_SPIFFE_TRUST_DOMAIN: "penguintech.io"
+  NEST_RUST_OWNED_TYPES: ""
+
+secretEnv:
+  posthogApiKey:
+    secretName: nest-svc-storage-secrets
+    secretKey: posthog-api-key
+
+serviceAccount:
+  create: true
+  name: ""
+
+rbac:
+  create: true
+
+networkPolicy:
+  enabled: true
+  kubeSystemNamespace: kube-system
+  ingressFrom: []
+  egressTo: []
+  otelCollector:
+    namespace: ""
+    matchLabels: {}
+
+namespace:
+  manage: false
+  name: nest
+  podSecurityLabels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}

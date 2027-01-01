@@ -1,27 +1,14 @@
 # nest-svc-streaming — Rust kube-rs controller for the valkey-stream
-# DataResource type (Phase 1 Go->Rust strangler). Reconcile-only: no
-# inbound traffic other than its own :9090 metrics/health endpoint.
-#
-# Base defaults here are intentionally small (alpha/beta/gamma-sized);
-# values-prod.yaml raises replicas/resources and pins the image by digest,
-# mirroring the sibling nest-controller chart's convention in this repo.
+# DataResource type (Phase 1 Go->Rust strangler). gRPC-only (ECC P-256 mTLS,
+# native grpc.health.v1 probes, OTLP push observability; zero HTTP endpoints).
 
 image:
-  # PenguinTech-owned image: tag OK alpha/beta/gamma; values-prod.yaml pins
-  # by digest (see image.digest below — mutable tags forbidden in prod).
   repository: ghcr.io/penguintechinc/nest/svc-streaming
-  tag: "latest"
+  tag: "v0.1.0"
   digest: ""
   pullPolicy: IfNotPresent
 
 replicaCount: 1
-
-# This is a leader-elected singleton controller (kube-rs Lease-based leader
-# election), not a horizontally-scaled API — only one replica is ever
-# "active" at a time. Extra replicas (values-prod.yaml) buy failover speed,
-# not throughput, so no HorizontalPodAutoscaler is shipped (matches
-# nest-controller, the Go analog of this chart). Leader election is always on
-# (Lease); readiness is leadership-independent so standbys are Ready.
 
 resources:
   requests:
@@ -31,47 +18,54 @@ resources:
     cpu: 250m
     memory: 256Mi
 
-# Metrics/health-only Service — svc-streaming takes no other inbound traffic.
 service:
   type: ClusterIP
   port: 9090
   targetPort: 9090
 
+# Native mTLS grpc.health.v1 probe executed via the service binary itself
+# (kubelet's plaintext `grpc` probe cannot present mTLS client certs or verify
+# a custom CA; /svc-streaming is the sole Tetragon-allowed binary).
 probes:
   liveness:
-    path: /healthz
-    port: 9090
+    command: ["/svc-streaming", "healthcheck"]
     initialDelaySeconds: 10
     periodSeconds: 10
     timeoutSeconds: 3
     failureThreshold: 3
   readiness:
-    path: /readyz
-    port: 9090
+    command: ["/svc-streaming", "healthcheck"]
     initialDelaySeconds: 5
     periodSeconds: 5
     timeoutSeconds: 3
     failureThreshold: 3
 
-# Non-secret env, rendered into a ConfigMap and loaded via envFrom.
+tls:
+  secretName: nest-svc-streaming-tls
+  mountPath: /var/run/nest/tls
+  serverName: localhost
+
+tracing:
+  enabled: true
+  allowedExec:
+    - /svc-streaming
+
 env:
   RUST_LOG: warn
+  DEPLOYMENT_ENV: prod
   OTEL_SERVICE_NAME: svc-streaming
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://nest-otel-collector-opentelemetry-collector.nest.svc.cluster.local:4317"
   OTEL_EXPORTER_OTLP_PROTOCOL: grpc
   OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
   POSTHOG_HOST: "https://us.i.posthog.com"
-  # Strangler toggle: this is the authoritative, single source of the
-  # rust-owned type set consumed by both this controller's reconcile
-  # predicate and the Go k8s-controller's skip check (NEST_RUST_OWNED_TYPES
-  # must be kept identical between the two charts' env — see
-  # k8s/helm/nest-controller values for the Go side).
+  NEST_GRPC_LISTEN_ADDR: "0.0.0.0:9090"
+  NEST_GRPC_HEALTH_ENDPOINT: "https://127.0.0.1:9090"
+  NEST_GRPC_TLS_CERT: "/var/run/nest/tls/tls.crt"
+  NEST_GRPC_TLS_KEY: "/var/run/nest/tls/tls.key"
+  NEST_GRPC_TLS_CLIENT_CA: "/var/run/nest/tls/ca.crt"
+  NEST_SPIFFE_TRUST_DOMAIN: "penguintech.io"
   NEST_RUST_OWNED_TYPES: "valkey-stream"
 
-# Secret-backed env — never hardcoded; references an externally-managed
-# Secret (Vault / Sealed Secrets / External Secrets Operator), never created
-# by this chart. POSTHOG_API_KEY is the only sensitive value svc-streaming
-# needs; POSTHOG_HOST above is a non-sensitive endpoint.
 secretEnv:
   posthogApiKey:
     secretName: nest-svc-streaming-secrets
@@ -84,26 +78,15 @@ serviceAccount:
 rbac:
   create: true
 
-serviceMonitor:
-  enabled: true
-  interval: 30s
-  path: /metrics
-
 networkPolicy:
   enabled: true
-  # Namespaces allowed cross-namespace egress/ingress. Same-namespace pods
-  # communicate freely under the default-deny baseline — only cross-
-  # namespace/external destinations need explicit allow rules.
   kubeSystemNamespace: kube-system
-  monitoringNamespace: monitoring
+  ingressFrom: []
+  egressTo: []
+  otelCollector:
+    namespace: ""
+    matchLabels: {}
 
-# PSA `restricted` labels for the shared `nest` namespace are documented
-# here, not applied unconditionally: the `nest` namespace is created once,
-# outside Helm (k8s/kustomize/base/namespace.yaml), and every nest-* chart
-# installs into it independently (no umbrella chart owns it). A chart-owned
-# Namespace object would race/conflict with every other chart's install.
-# Set namespace.manage=true in exactly one bootstrap release to apply these
-# labels; leave false (default) everywhere else.
 namespace:
   manage: false
   name: nest

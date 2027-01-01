@@ -1,0 +1,8 @@
+{{- if .Values.namespace.manage }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace.name }}
+  labels:
+    {{- toYaml .Values.namespace.podSecurityLabels | nindent 4 }}
+{{- end }}

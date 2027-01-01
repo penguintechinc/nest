@@ -3,7 +3,7 @@
 # Deploy tooling overrides image.tag via --set at release time, matching
 # values-beta.yaml's placeholder convention.
 image:
-  tag: "gamma-latest"
+  tag: "gamma-0"
 
 replicaCount: 1
 
@@ -17,4 +17,5 @@ resources:
 
 env:
   RUST_LOG: info
+  DEPLOYMENT_ENV: gamma
   OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=gamma"

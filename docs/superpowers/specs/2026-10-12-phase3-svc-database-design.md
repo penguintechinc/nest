@@ -226,3 +226,16 @@ crates/nest-db-proxy/
 3. **Telemetry Validation**: Emits OTel logs, metrics (query latency histograms, connection counters), and distributed trace spans with tenant context.
 4. **Coverage**: $\ge 90\%$ statement and branch test coverage.
 5. **Clean Go Deletion**: `services/db-proxy/` completely deleted from the repository.
+
+---
+
+## 9. Data-Plane Hot-Path, Cache & Transport Invariants (Admin Spec Compliance)
+
+All Phase 3 crates (`crates/nest-db-proxy`, `services/svc-database`) must satisfy these invariants before cutover:
+
+1. **Seed + Lazy-Load Caches**: Every decision-gating cache (tenant policy, query grants, authz rules, feature flags) MUST be seeded at startup from the active set AND lazy-load on first miss (`ensure_loaded(key)` awaited before lookup). Genuinely absent entries remain fail-closed; an empty unpopulated cache is a defect.
+2. **No Lock Across `.await` & Generation CAS**: Never hold a `std::sync::Mutex`/`RwLock` guard across `.await`. Capture a per-key generation counter before async loads, release the lock during I/O, and apply the loaded value ONLY if the generation is unchanged on re-acquire. `invalidate(key)` MUST bump the generation counter even for non-resident keys to close the in-flight lazy-load TOCTOU window.
+3. **UUID / Numeric Keying & Canonical Normalization**: Key hot-path lookup tables by numeric IDs or canonical `Uuid`, never mutable display names/slugs. Normalize identifiers at one boundary helper before comparison and test both producers against it.
+4. **Bounded, Lazy-Loaded, Pooled Backends**: Do not eager-open a dedicated Valkey/DB connection per `(tenant x resource)`. Use bounded pools with lazy creation and explicit timeouts.
+5. **Valkey `BLOCK` vs Client Response Timeout**: For any `XREAD BLOCK` or blocking Valkey command, the client response timeout MUST strictly exceed the `BLOCK` duration so idle waits never trigger timeout/reconnect flaps.
+6. **gRPC-Only Control Surface**: Control/health/management endpoints on `svc-database` are Tonic gRPC over ECC P-256 mTLS (`nest-grpc`) with tenant-first JWT/JWE authentication and native `grpc.health.v1` probes. Zero HTTP/Axum endpoints; telemetry pushes via OTLP. Wire-protocol client listeners (PostgreSQL, MySQL, RESP) are governed strictly by the `CLAUDE.local.md` / `.claude/rules/general.local.md` protocol-compatibility scope.
