@@ -1,0 +1,19 @@
+# Prod: SHA256 digest pin mandatory (critical-rules.md Dependency Pinning).
+image:
+  tag: ""
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+replicaCount: 3
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+env:
+  RUST_LOG: warn
+  DEPLOYMENT_ENV: prod
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"

@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nest-svc-webhooks.fullname" . }}
+  labels:
+    {{- include "nest-svc-webhooks.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "nest-svc-webhooks.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        spiffe.io/spiffe-id: "spiffe://penguintech.io/{{ .Values.env.DEPLOYMENT_ENV | default "prod" }}/svc-webhooks"
+      labels:
+        {{- include "nest-svc-webhooks.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "nest-svc-webhooks.serviceAccountName" . }}
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+        runAsUser: {{ .Values.securityContext.runAsUser }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ .Chart.Name }}
+          image: {{ include "nest-svc-webhooks.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          securityContext:
+            runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+            runAsUser: {{ .Values.securityContext.runAsUser }}
+            allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
+            readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              {{- toYaml .Values.securityContext.capabilities | nindent 14 }}
+          # Native grpc.health.v1 served over ECC P-256 mTLS; kubelet's built-in
+          # plaintext grpc probe cannot present client certs or verify custom CA.
+          livenessProbe:
+            exec:
+              command:
+                {{- toYaml .Values.probes.liveness.command | nindent 16 }}
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            exec:
+              command:
+                {{- toYaml .Values.probes.readiness.command | nindent 16 }}
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          env:
+            - name: NEST_GRPC_TLS_SERVER_NAME
+              value: {{ .Values.tls.serverName | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "nest-svc-webhooks.fullname" . }}-config
+          volumeMounts:
+            - name: grpc-tls
+              mountPath: {{ .Values.tls.mountPath }}
+              readOnly: true
+            - name: jwt-keys
+              mountPath: {{ .Values.jwt.mountPath }}
+              readOnly: true
+      volumes:
+        - name: grpc-tls
+          secret:
+            secretName: {{ .Values.tls.secretName }}
+        - name: jwt-keys
+          secret:
+            secretName: {{ .Values.jwt.secretName }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

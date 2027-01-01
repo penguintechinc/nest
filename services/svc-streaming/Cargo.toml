@@ -18,10 +18,8 @@ tokio = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
 futures = "=0.3.34"
-# Health/readiness/metrics HTTP surface on :9090.
-axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
-# Prometheus text exposition for the secondary /metrics scrape surface.
-prometheus = { version = "=0.14.0", default-features = false }
+# gRPC health surface on :9090 (ECC P-256 mTLS, grpc.health.v1).
+nest-grpc = { path = "../../crates/nest-grpc", version = "0.1.0" }
 # OTel logs + metrics + traces over OTLP (endpoint env-configured).
 opentelemetry = "=0.33.1"
 opentelemetry_sdk = { version = "=0.33.1", features = ["rt-tokio"] }

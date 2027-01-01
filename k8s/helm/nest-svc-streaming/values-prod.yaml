@@ -6,7 +6,7 @@
 # HPA, matching the sibling nest-controller chart.
 image:
   tag: ""
-  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000"
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 replicaCount: 3
 
@@ -20,4 +20,5 @@ resources:
 
 env:
   RUST_LOG: warn
+  DEPLOYMENT_ENV: prod
   OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"

@@ -1,13 +1,12 @@
 //! `svc-streaming`: Nest's Valkey Streams-backed event/strangler service.
 //! Binary entrypoint: wires telemetry, a Lease-based leader election, the
 //! `kube::runtime::Controller` (filtered to owned `streaming` types) and the
-//! Axum probe/metrics server, and shuts everything down on SIGTERM/SIGINT.
+//! Tonic `grpc.health.v1` mTLS server, and shuts everything down on
+//! SIGTERM/SIGINT. Supports a `healthcheck` subcommand for native gRPC probes.
 //!
 //! Service identity (SPIFFE): the Helm chart annotates the pod for SPIFFE
-//! SVID issuance (`spiffe://penguintech.io/<env>/svc-streaming`). This
-//! controller's only peers are the Kubernetes API (ServiceAccount token) and
-//! the PostHog flag endpoint, so no workload-API mTLS is established here
-//! yet; any future inter-service listener must accept X.509-SVID mTLS.
+//! SVID issuance (`spiffe://penguintech.io/<env>/svc-streaming`). Any
+//! inter-service listener enforces ECC P-256 mTLS via `nest-grpc`.
 
 pub mod controller;
 pub mod crd;
@@ -21,7 +20,7 @@ pub mod server;
 pub mod telemetry;
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -40,7 +39,7 @@ use crate::error::{Error, Result};
 
 /// Name of the leader-election Lease object.
 const LEASE_NAME: &str = "svc-streaming-leader";
-/// Probe/metrics listen address (Prometheus scrape port per standards).
+/// Default gRPC health listen address (zero HTTP surface).
 const LISTEN_ADDR: &str = "0.0.0.0:9090";
 
 /// Controller context: the reconciler's context plus the strangler set and
@@ -144,7 +143,7 @@ async fn run() -> Result<()> {
 }
 
 /// Body of [`run`] after telemetry is up.
-async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
+async fn run_inner(_metrics: Arc<telemetry::Metrics>) -> Result<()> {
     let owned = controller::parse_owned_types(
         &std::env::var(controller::OWNED_TYPES_ENV).unwrap_or_default(),
     );
@@ -173,28 +172,23 @@ async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
             gate: Arc::new(gate),
         }),
         owned,
-        metrics: metrics.clone(),
+        metrics: _metrics,
     });
 
     let (stop_tx, stop_rx) = watch::channel(false);
-    let ready = Arc::new(AtomicBool::new(false));
+    let (ready_tx, ready_rx) = watch::channel(false);
 
-    let listener = tokio::net::TcpListener::bind(LISTEN_ADDR)
-        .await
-        .map_err(|e| Error::Config(format!("bind {LISTEN_ADDR}: {e}")))?;
-    let app = server::router(server::AppState {
-        ready: ready.clone(),
-        metrics,
-    });
-    let mut http_stop = stop_rx.clone();
-    let http = tokio::spawn(async move {
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = http_stop.wait_for(|s| *s).await;
-            })
-            .await;
-        if let Err(e) = served {
-            tracing::error!(error = %e, "http server failed");
+    let raw_addr = std::env::var("NEST_GRPC_LISTEN_ADDR")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| LISTEN_ADDR.to_string());
+    let addr: SocketAddr = raw_addr
+        .parse()
+        .map_err(|e| Error::Config(format!("invalid NEST_GRPC_LISTEN_ADDR '{raw_addr}': {e}")))?;
+    let grpc_stop = stop_rx.clone();
+    let grpc_server = tokio::spawn(async move {
+        if let Err(e) = server::serve(addr, ready_rx, grpc_stop).await {
+            tracing::error!(error = %e, "gRPC health server failed");
         }
     });
 
@@ -218,7 +212,7 @@ async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
 
     // Readiness is leadership-independent: the kube client is built and the
     // process is up, so standbys are Ready and rollouts never stall on the lease.
-    ready.store(true, Ordering::SeqCst);
+    let _ = ready_tx.send(true);
 
     let mut wait = stop_rx.clone();
     let result = if acquire_leadership(&elector, &mut wait).await? {
@@ -249,7 +243,7 @@ async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
             })
             .await;
 
-        ready.store(false, Ordering::SeqCst);
+        let _ = ready_tx.send(false);
         let _ = stop_tx.send(true);
         let _ = renew.await;
         if let Err(e) = elector.release().await {
@@ -260,13 +254,18 @@ async fn run_inner(metrics: Arc<telemetry::Metrics>) -> Result<()> {
         Ok(())
     };
     let _ = stop_tx.send(true);
-    let _ = http.await;
+    let _ = grpc_server.await;
     result
 }
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    match run().await {
+    let outcome = if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        server::healthcheck().await
+    } else {
+        run().await
+    };
+    match outcome {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("svc-streaming: fatal: {e}");

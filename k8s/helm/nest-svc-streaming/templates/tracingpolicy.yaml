@@ -1,0 +1,48 @@
+{{- if .Values.tracing.enabled }}
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ include "nest-svc-streaming.fullname" . }}-exec-allowlist
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nest-svc-streaming.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nest-svc-streaming.selectorLabels" . | nindent 6 }}
+  kprobes:
+    - call: "sys_execve"
+      syscall: true
+      args:
+        - index: 0
+          type: "string"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "NotEqual"
+              values:
+                {{- toYaml .Values.tracing.allowedExec | nindent 16 }}
+            - index: 0
+              operator: "NotPrefix"
+              values:
+                - /proc/self/fd/
+          matchActions:
+            - action: Sigkill
+        # Allow runc's /proc/self/fd/ re-exec required for container exec and
+        # kubelet exec probes while still killing container memfd_create bypasses.
+        - matchArgs:
+            - index: 0
+              operator: "Prefix"
+              values:
+                - /proc/self/fd/
+          matchBinaries:
+            - followChildren: false
+              operator: "NotIn"
+              values:
+                - /usr/bin/runc
+                - /usr/sbin/runc
+                - /usr/local/sbin/runc
+                - /usr/local/bin/runc
+          matchActions:
+            - action: Sigkill
+{{- end }}

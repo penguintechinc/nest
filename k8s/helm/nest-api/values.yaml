@@ -26,6 +26,13 @@ env:
   GIN_MODE: release
   PORT: "8080"
   LOG_LEVEL: warn
+  WEBHOOK_DISPATCHER_GRPC_TARGET: "svc-webhooks.nest.svc.cluster.local:8088"
+  WEBHOOK_DISPATCHER_JWT_AUDIENCE: "svc-webhooks"
+  NEST_GRPC_JWT_ISSUER: "spiffe://penguintech.io/prod/hub-api"
+  NEST_GRPC_TLS_CERT: "/var/run/nest/tls/tls.crt"
+  NEST_GRPC_TLS_KEY: "/var/run/nest/tls/tls.key"
+  NEST_GRPC_TLS_CLIENT_CA: "/var/run/nest/tls/ca.crt"
+  NEST_GRPC_JWT_SIGNING_KEY_PATH: "/var/run/nest/jwt/signing-key.pem"
 
 probes:
   liveness:

@@ -1,0 +1,116 @@
+# nest-svc-webhooks — Rust gRPC-only outbound webhook dispatcher (WH-01).
+# ECC P-256 mTLS + tenant-first JWT/JWE auth, native grpc.health.v1 probes,
+# OTLP push observability (zero HTTP endpoints).
+
+image:
+  repository: ghcr.io/penguintechinc/nest/svc-webhooks
+  tag: "v0.1.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+service:
+  type: ClusterIP
+  port: 8088
+  targetPort: 8088
+
+probes:
+  liveness:
+    command: ["/svc-webhooks", "healthcheck"]
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    command: ["/svc-webhooks", "healthcheck"]
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+tls:
+  secretName: nest-svc-webhooks-tls
+  mountPath: /var/run/nest/tls
+  serverName: localhost
+
+jwt:
+  secretName: nest-svc-webhooks-jwt
+  mountPath: /var/run/nest/jwt
+  issuerPublicKeyFile: issuer-pub.pem
+
+tracing:
+  enabled: true
+  allowedExec:
+    - /svc-webhooks
+
+env:
+  RUST_LOG: warn
+  PORT: "8088"
+  DEPLOYMENT_ENV: prod
+  OTEL_SERVICE_NAME: svc-webhooks
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://nest-otel-collector-opentelemetry-collector.nest.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
+  NEST_GRPC_HEALTH_ENDPOINT: "https://127.0.0.1:8088"
+  NEST_GRPC_TLS_CERT: "/var/run/nest/tls/tls.crt"
+  NEST_GRPC_TLS_KEY: "/var/run/nest/tls/tls.key"
+  NEST_GRPC_TLS_CLIENT_CA: "/var/run/nest/tls/ca.crt"
+  NEST_GRPC_JWT_ISSUER: "spiffe://penguintech.io/prod/hub-api"
+  NEST_GRPC_JWT_AUDIENCE: "svc-webhooks"
+  NEST_GRPC_JWT_ISSUER_PUBLIC_KEY_PATH: "/var/run/nest/jwt/issuer-pub.pem"
+  NEST_SPIFFE_TRUST_DOMAIN: "penguintech.io"
+  NEST_GRPC_REQUIRE_SPIFFE: "true"
+  ALLOW_INSECURE_WEBHOOKS: "false"
+  ALLOW_PRIVATE_WEBHOOK_IPS: "false"
+
+serviceAccount:
+  create: true
+  name: ""
+
+rbac:
+  create: true
+
+networkPolicy:
+  enabled: true
+  kubeSystemNamespace: kube-system
+  # Default caller: hub-api (nest-api) in the same namespace.
+  ingressFrom:
+    - namespace: nest
+      labelKey: app.kubernetes.io/name
+      labelValue: nest-api
+  egressTo: []
+  otelCollector:
+    namespace: ""
+    matchLabels: {}
+
+namespace:
+  manage: false
+  name: nest
+  podSecurityLabels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}

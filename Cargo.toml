@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/nest-gating", "crates/nest-storage-provider", "services/svc-streaming", "services/svc-storage"]
+members = ["crates/nest-gating", "crates/nest-grpc", "crates/nest-storage-provider", "services/svc-streaming", "services/svc-storage", "services/svc-webhooks"]
 exclude = ["pkg/sdk/rust"]
 
 [workspace.package]

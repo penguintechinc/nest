@@ -93,7 +93,7 @@ pub struct Dispatcher {
     config: DispatcherConfig,
     cache: SubscriptionCache,
     client: Client,
-    metrics: WebhookMetrics,
+    metrics: Arc<WebhookMetrics>,
     status_updater: Arc<dyn StatusUpdater>,
 }
 
@@ -101,7 +101,7 @@ impl Dispatcher {
     pub fn spawn(
         config: DispatcherConfig,
         cache: SubscriptionCache,
-        metrics: WebhookMetrics,
+        metrics: Arc<WebhookMetrics>,
         status_updater: Arc<dyn StatusUpdater>,
     ) -> DispatcherHandle {
         let client = Client::builder()
@@ -159,9 +159,7 @@ impl Dispatcher {
             Ok(u) => u,
             Err(e) => {
                 self.metrics
-                    .deliveries_total
-                    .with_label_values(&["rejected_ssrf"])
-                    .inc();
+                    .record_delivery("rejected_ssrf", start.elapsed().as_secs_f64());
                 warn!(sub = %sub.cr_name, error = %e, "webhook URL blocked");
                 return DeliveryOutcome::Failed {
                     error: e.to_string(),
@@ -171,9 +169,7 @@ impl Dispatcher {
 
         if let Err(e) = resolve_and_validate(&url, self.config.allow_private_ips).await {
             self.metrics
-                .deliveries_total
-                .with_label_values(&["rejected_ssrf"])
-                .inc();
+                .record_delivery("rejected_ssrf", start.elapsed().as_secs_f64());
             warn!(sub = %sub.cr_name, error = %e, "webhook DNS target blocked");
             return DeliveryOutcome::Failed {
                 error: e.to_string(),
@@ -183,9 +179,7 @@ impl Dispatcher {
         let signing_key = match (&sub.secret_ref, &sub.signing_key) {
             (Some(_), None) => {
                 self.metrics
-                    .deliveries_total
-                    .with_label_values(&["missing_secret"])
-                    .inc();
+                    .record_delivery("missing_secret", start.elapsed().as_secs_f64());
                 return DeliveryOutcome::Failed {
                     error: "referenced signing secret unavailable".to_string(),
                 };
@@ -214,9 +208,7 @@ impl Dispatcher {
                     }
                     Err(e) => {
                         self.metrics
-                            .deliveries_total
-                            .with_label_values(&["sign_error"])
-                            .inc();
+                            .record_delivery("sign_error", start.elapsed().as_secs_f64());
                         return DeliveryOutcome::Failed {
                             error: e.to_string(),
                         };
@@ -227,12 +219,7 @@ impl Dispatcher {
             match req.body(raw_body.to_vec()).send().await {
                 Ok(resp) if resp.status().is_success() => {
                     self.metrics
-                        .deliveries_total
-                        .with_label_values(&["success"])
-                        .inc();
-                    self.metrics
-                        .delivery_duration
-                        .observe(start.elapsed().as_secs_f64());
+                        .record_delivery("success", start.elapsed().as_secs_f64());
                     info!(
                         sub = %sub.cr_name,
                         event_id = %event.event_id,
@@ -261,12 +248,7 @@ impl Dispatcher {
         }
 
         self.metrics
-            .deliveries_total
-            .with_label_values(&["failed"])
-            .inc();
-        self.metrics
-            .delivery_duration
-            .observe(start.elapsed().as_secs_f64());
+            .record_delivery("failed", start.elapsed().as_secs_f64());
         warn!(
             sub = %sub.cr_name,
             event_id = %event.event_id,
@@ -280,11 +262,13 @@ impl Dispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{http::HeaderMap, routing::post, Router};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::sync::Mutex;
     use uuid::Uuid;
+
+    use crate::telemetry::local_metrics;
 
     #[derive(Default)]
     struct RecordingStatus {
@@ -303,53 +287,71 @@ mod tests {
         }
     }
 
+    /// Reads one HTTP/1.1 request from `stream`, extracts the requested header,
+    /// and writes a minimal fixed status response without any HTTP server crate.
+    async fn handle_test_http(
+        mut stream: tokio::net::TcpStream,
+        attempts: Arc<AtomicUsize>,
+        sig_out: Arc<Mutex<Option<String>>>,
+    ) {
+        let mut buf = vec![0u8; 8192];
+        let n = stream.read(&mut buf).await.unwrap_or(0);
+        let text = String::from_utf8_lossy(&buf[..n]);
+        let idx = attempts.fetch_add(1, Ordering::SeqCst);
+        if idx == 0 {
+            let _ = stream
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            return;
+        }
+        for line in text.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case(SIGNATURE_HEADER) {
+                    *sig_out.lock().await = Some(v.trim().to_string());
+                }
+            }
+        }
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+    }
+
     #[tokio::test]
     async fn delivers_signed_webhook_and_retries_on_500() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let received_sig = Arc::new(Mutex::new(None::<String>));
 
-        let attempts_c = Arc::clone(&attempts);
-        let sig_c = Arc::clone(&received_sig);
-        let app = Router::new().route(
-            "/hook",
-            post(move |headers: HeaderMap, _body: String| {
-                let attempts_c = Arc::clone(&attempts_c);
-                let sig_c = Arc::clone(&sig_c);
-                async move {
-                    let n = attempts_c.fetch_add(1, Ordering::SeqCst);
-                    if n == 0 {
-                        return axum::http::StatusCode::INTERNAL_SERVER_ERROR;
-                    }
-                    if let Some(val) = headers.get(SIGNATURE_HEADER) {
-                        *sig_c.lock().await = val.to_str().ok().map(str::to_string);
-                    }
-                    axum::http::StatusCode::OK
-                }
-            }),
-        );
-
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let attempts_c = Arc::clone(&attempts);
+        let sig_c = Arc::clone(&received_sig);
         tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(handle_test_http(
+                    stream,
+                    Arc::clone(&attempts_c),
+                    Arc::clone(&sig_c),
+                ));
+            }
         });
 
         let cache = SubscriptionCache::new();
-        cache
-            .upsert(SubscriptionRecord {
-                namespace: "nest".to_string(),
-                cr_name: "test-sub".to_string(),
-                public_id: Some(Uuid::new_v4()),
-                tenant_id: Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
-                url: format!("http://{addr}/hook"),
-                events: ["bucket.created".to_string()].into_iter().collect(),
-                secret_ref: Some("hook-secret".to_string()),
-                signing_key: Some(vec![7u8; 32]),
-                enabled: true,
-                failure_count: 0,
-                suspended: false,
-            })
-            .await;
+        cache.upsert(SubscriptionRecord {
+            namespace: "nest".to_string(),
+            cr_name: "test-sub".to_string(),
+            public_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
+            url: format!("http://{addr}/hook"),
+            events: ["bucket.created".to_string()].into_iter().collect(),
+            secret_ref: Some("hook-secret".to_string()),
+            signing_key: Some(vec![7u8; 32]),
+            enabled: true,
+            failure_count: 0,
+            suspended: false,
+        });
 
         let status = Arc::new(RecordingStatus::default());
         let handle = Dispatcher::spawn(
@@ -360,7 +362,7 @@ mod tests {
                 ..Default::default()
             },
             cache,
-            WebhookMetrics::new(),
+            local_metrics(),
             status.clone(),
         );
 
@@ -398,7 +400,7 @@ mod tests {
             config: DispatcherConfig::default(),
             cache: SubscriptionCache::new(),
             client: Client::new(),
-            metrics: WebhookMetrics::new(),
+            metrics: local_metrics(),
             status_updater: Arc::new(NoopStatusUpdater),
         };
         let raw = br#"{"actor_id":null,"container_id":null,"correlation_id":null,"event_id":"11111111-1111-4111-8111-111111111111","event_name":"bucket.created","event_type":301,"occurred_at":"2026-11-06T12:00:00.000000Z","resource_id":"33333333-3333-4333-8333-333333333333","resource_kind":3,"schema_version":1,"tenant_id":"22222222-2222-4222-8222-222222222222"}"#;

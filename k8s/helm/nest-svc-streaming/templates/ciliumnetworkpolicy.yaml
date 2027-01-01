@@ -1,0 +1,80 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "nest-svc-streaming.fullname" . }}
+  labels:
+    {{- include "nest-svc-streaming.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "nest-svc-streaming.selectorLabels" . | nindent 6 }}
+  ingress:
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.targetPort }}"
+              protocol: TCP
+    {{- range .Values.networkPolicy.ingressFrom }}
+    - fromEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .namespace }}
+            {{ .labelKey }}: {{ .labelValue }}
+      toPorts:
+        - ports:
+            - port: "{{ $.Values.service.targetPort }}"
+              protocol: TCP
+    {{- end }}
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.kubeSystemNamespace }}
+            "k8s:k8s-app": kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    {{- if and .Values.networkPolicy.otelCollector .Values.networkPolicy.otelCollector.namespace }}
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.otelCollector.namespace | quote }}
+          {{- range $k, $v := .Values.networkPolicy.otelCollector.matchLabels }}
+            {{ $k | quote }}: {{ $v | quote }}
+          {{- end }}
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+            - port: "4318"
+              protocol: TCP
+    {{- else }}
+    - toEndpoints:
+        - {}
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+            - port: "4318"
+              protocol: TCP
+    {{- end }}
+    {{- range .Values.networkPolicy.egressTo }}
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .namespace }}
+            {{ .labelKey }}: {{ .labelValue }}
+      toPorts:
+        - ports:
+            - port: "{{ .port }}"
+              protocol: TCP
+    {{- end }}
+    - toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+{{- end }}

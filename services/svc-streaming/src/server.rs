@@ -1,113 +1,46 @@
-//! Axum HTTP surface on `:9090`: `/healthz` (liveness), `/readyz`
-//! (readiness — true once the kube client is built and the process is initialized, independent of leadership) and
-//! `/metrics` (Prometheus text exposition). No tenant data is served; these
-//! endpoints are cluster-internal probe/scrape targets only.
+//! `svc-streaming` gRPC health surface on `:9090`: native `grpc.health.v1`
+//! served over ECC P-256 mTLS via `nest-grpc`. Zero HTTP/REST endpoints are
+//! exposed; metrics push exclusively via OTLP.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::net::SocketAddr;
 
-use axum::extract::State;
-use axum::http::{header, StatusCode};
-use axum::response::IntoResponse;
-use axum::routing::get;
-use axum::Router;
+use nest_grpc::{load_server_tls_from_env, run_healthcheck, serve_health_only};
+use tokio::sync::watch;
 
-use crate::telemetry::Metrics;
+use crate::error::{Error, Result};
 
-/// Shared state for the HTTP handlers.
-#[derive(Clone)]
-pub struct AppState {
-    /// Flipped true once initialized (leadership-independent).
-    pub ready: Arc<AtomicBool>,
-    /// Metrics registry rendered by `/metrics`.
-    pub metrics: Arc<Metrics>,
+/// gRPC health service name reported for `svc-streaming`.
+pub const HEALTH_SERVICE_NAME: &str = "nest.streaming.v1.StreamingController";
+/// Default local healthcheck endpoint used by the `healthcheck` subcommand.
+pub const DEFAULT_HEALTH_ENDPOINT: &str = "https://127.0.0.1:9090";
+
+/// Serves `grpc.health.v1` over ECC P-256 mTLS at `addr` until `shutdown` fires.
+pub async fn serve(
+    addr: SocketAddr,
+    ready_rx: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
+) -> Result<()> {
+    let tls =
+        load_server_tls_from_env().map_err(|e| Error::Config(format!("gRPC mTLS config: {e}")))?;
+    serve_health_only(addr, tls, HEALTH_SERVICE_NAME, ready_rx, shutdown)
+        .await
+        .map_err(|e| Error::Config(format!("gRPC server failed: {e}")))
 }
 
-/// Builds the probe/metrics router.
-pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz))
-        .route("/metrics", get(metrics))
-        .with_state(state)
-}
-
-/// Liveness: the process is up and serving.
-async fn healthz() -> &'static str {
-    "ok"
-}
-
-/// Readiness: 200 once initialized; leadership decides who acts, not readiness.
-async fn readyz(State(s): State<AppState>) -> impl IntoResponse {
-    if s.ready.load(Ordering::SeqCst) {
-        (StatusCode::OK, "ready")
-    } else {
-        (StatusCode::SERVICE_UNAVAILABLE, "not ready")
-    }
-}
-
-/// Prometheus text exposition of the reconcile metrics.
-async fn metrics(State(s): State<AppState>) -> impl IntoResponse {
-    match s.metrics.render() {
-        Ok(body) => (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
-            body,
-        ),
-        Err(e) => {
-            tracing::error!(error = %e, "metrics render failed");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                [(header::CONTENT_TYPE, "text/plain")],
-                String::from("metrics unavailable"),
-            )
-        }
-    }
+/// Runs the native mTLS `grpc.health.v1.Health/Check` CLI probe.
+pub async fn healthcheck() -> Result<()> {
+    run_healthcheck(DEFAULT_HEALTH_ENDPOINT, HEALTH_SERVICE_NAME)
+        .await
+        .map_err(|e| Error::Config(format!("healthcheck: {e}")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
-    use axum::http::Request;
-    use tower::ServiceExt as _;
 
-    fn state(ready: bool) -> AppState {
-        AppState {
-            ready: Arc::new(AtomicBool::new(ready)),
-            metrics: crate::telemetry::local_metrics().expect("metrics"),
-        }
-    }
-
-    async fn status(app: Router, path: &str) -> StatusCode {
-        app.oneshot(Request::get(path).body(Body::empty()).expect("req"))
-            .await
-            .expect("resp")
-            .status()
-    }
-
-    #[tokio::test]
-    async fn healthz_always_ok() {
-        assert_eq!(
-            status(router(state(false)), "/healthz").await,
-            StatusCode::OK
-        );
-    }
-
-    #[tokio::test]
-    async fn readyz_follows_flag() {
-        assert_eq!(
-            status(router(state(false)), "/readyz").await,
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-        assert_eq!(status(router(state(true)), "/readyz").await, StatusCode::OK);
-    }
-
-    #[tokio::test]
-    async fn metrics_serves_text() {
-        assert_eq!(
-            status(router(state(true)), "/metrics").await,
-            StatusCode::OK
-        );
+    #[test]
+    fn health_constants_match_contract() {
+        assert_eq!(HEALTH_SERVICE_NAME, "nest.streaming.v1.StreamingController");
+        assert_eq!(DEFAULT_HEALTH_ENDPOINT, "https://127.0.0.1:9090");
     }
 }

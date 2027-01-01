@@ -1,0 +1,27 @@
+{{- if .Values.rbac.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "nest-svc-storage.fullname" . }}
+  labels:
+    {{- include "nest-svc-storage.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["nest.penguintech.io"]
+    resources: ["dataresources"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["nest.penguintech.io"]
+    resources: ["dataresources/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["namespaces", "persistentvolumeclaims", "secrets", "resourcequotas"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["ceph.rook.io"]
+    resources: ["cephobjectstoreusers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+{{- end }}

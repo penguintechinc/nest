@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package nest.webhooks.v1;
+
+option go_package = "github.com/penguintechinc/nest/proto/webhooks/v1;webhooksv1";
+
+// Outbound webhook event ingestion contract (WH-01) between hub-api and svc-webhooks.
+service WebhookDispatcherService {
+  // IngestEvent validates and enqueues an exact WH-01 event payload for async delivery.
+  rpc IngestEvent(IngestEventRequest) returns (IngestEventResponse);
+}
+
+message IngestEventRequest {
+  // API contract version; must equal "v1".
+  string api_version = 1;
+  // Exact compact UTF-8 WH-01 JSON bytes authenticated by downstream HMAC-SHA256 signatures.
+  bytes payload = 2;
+  // Canonical lowercase non-nil UUID matching payload.event_id.
+  string event_id = 3;
+  // Canonical lowercase non-nil UUID matching payload.tenant_id and caller JWT tenant claim.
+  string tenant_id = 4;
+}
+
+message IngestEventResponse {
+  // True when the event was accepted onto the bounded dispatcher queue.
+  bool accepted = 1;
+  // Canonical lowercase UUID of the accepted event.
+  string event_id = 2;
+}

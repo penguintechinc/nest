@@ -1,6 +1,6 @@
 image:
-  repository: localhost:32000/svc-streaming
-  tag: "latest"
+  repository: ghcr.io/penguintechinc/nest/svc-streaming
+  tag: "alpha-0"
   pullPolicy: IfNotPresent
 
 replicaCount: 1
@@ -15,4 +15,14 @@ resources:
 
 env:
   RUST_LOG: debug
+  DEPLOYMENT_ENV: alpha
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://signoz-otel-collector.signoz.svc.cluster.local:4317"
   OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=alpha"
+
+networkPolicy:
+  otelCollector:
+    namespace: signoz
+    matchLabels:
+      app.kubernetes.io/component: otel-collector
+      app.kubernetes.io/instance: signoz
+      app.kubernetes.io/name: signoz

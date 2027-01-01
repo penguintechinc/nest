@@ -6,8 +6,6 @@ metadata:
     {{- include "nest-svc-streaming.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  # Standbys are Ready (readiness is leadership-independent); surge/unavail
-  # of 1 lets a rollout proceed while the old leader still holds the lease.
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -20,13 +18,11 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        spiffe.io/spiffe-id: "spiffe://penguintech.io/{{ .Values.env.DEPLOYMENT_ENV | default "prod" }}/svc-streaming"
       labels:
         {{- include "nest-svc-streaming.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "nest-svc-streaming.serviceAccountName" . }}
-      # Explicit, not implicit: this controller calls kube-apiserver to
-      # reconcile (RBAC-gated via the ClusterRoleBinding above), so the SA
-      # token mount is required, not incidental.
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
@@ -38,7 +34,7 @@ spec:
           image: {{ include "nest-svc-streaming.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
-            - name: metrics
+            - name: grpc
               containerPort: {{ .Values.service.targetPort }}
               protocol: TCP
           securityContext:
@@ -50,18 +46,20 @@ spec:
               type: RuntimeDefault
             capabilities:
               {{- toYaml .Values.securityContext.capabilities | nindent 14 }}
+          # Native grpc.health.v1 served over ECC P-256 mTLS; kubelet's built-in
+          # plaintext grpc probe cannot present client certs or verify custom CA.
           livenessProbe:
-            httpGet:
-              path: {{ .Values.probes.liveness.path }}
-              port: {{ .Values.probes.liveness.port }}
+            exec:
+              command:
+                {{- toYaml .Values.probes.liveness.command | nindent 16 }}
             initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
             timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
             failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
           readinessProbe:
-            httpGet:
-              path: {{ .Values.probes.readiness.path }}
-              port: {{ .Values.probes.readiness.port }}
+            exec:
+              command:
+                {{- toYaml .Values.probes.readiness.command | nindent 16 }}
             initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
             periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
             timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
@@ -73,6 +71,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: NEST_GRPC_TLS_SERVER_NAME
+              value: {{ .Values.tls.serverName | quote }}
             - name: POSTHOG_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -81,6 +81,14 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "nest-svc-streaming.fullname" . }}-config
+          volumeMounts:
+            - name: grpc-tls
+              mountPath: {{ .Values.tls.mountPath }}
+              readOnly: true
+      volumes:
+        - name: grpc-tls
+          secret:
+            secretName: {{ .Values.tls.secretName }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

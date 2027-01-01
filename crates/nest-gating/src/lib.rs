@@ -136,25 +136,71 @@ struct CacheEntry {
     cached_at: Instant,
 }
 
+/// Canonicalizes a `(flag_key, tenant)` cache key at every read/write/
+/// invalidation boundary so case or whitespace drift cannot split entries.
+fn canonical_key(flag_key: &str, tenant: &str) -> (String, String) {
+    (
+        flag_key.trim().to_ascii_lowercase(),
+        tenant.trim().to_ascii_lowercase(),
+    )
+}
+
 /// Last-known flag values, keyed by `(flag_key, tenant)`, used for graceful
 /// degradation when the flag backend is unreachable. Mirrors `_flag_cache` in
-/// `apps/api/gating.py`, plus a TTL so an unreachable backend doesn't let a
-/// value drift arbitrarily stale.
+/// `apps/api/gating.py`, plus a TTL and per-key generation counters so stale
+/// entries or in-flight evaluations never overwrite a newer invalidation.
+#[derive(Default)]
+struct FlagCacheState {
+    entries: HashMap<(String, String), CacheEntry>,
+    generations: HashMap<(String, String), u64>,
+}
+
+/// Thread-safe flag cache whose mutex is never held across backend calls.
 #[derive(Default)]
 struct FlagCache {
-    entries: Mutex<HashMap<(String, String), CacheEntry>>,
+    state: Mutex<FlagCacheState>,
 }
 
 impl FlagCache {
-    /// Records the latest known-good value for `key`. A poisoned mutex (a
-    /// prior panic while holding the lock) is recovered rather than
-    /// propagated — the cache is best-effort, never a reason to panic.
-    fn record(&self, key: (String, String), value: bool) {
-        let mut entries = self
-            .entries
+    /// Captures the current generation for `key` before calling the backend.
+    fn generation(&self, key: &(String, String)) -> u64 {
+        let state = self
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        entries.insert(
+        state.generations.get(key).copied().unwrap_or(0)
+    }
+
+    /// Records the latest known-good value for `key` only when its generation
+    /// matches `expected_gen` (CAS), closing the check/use window across I/O.
+    fn record_if_current(&self, key: (String, String), expected_gen: u64, value: bool) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = state.generations.get(&key).copied().unwrap_or(0);
+        if current != expected_gen {
+            return false;
+        }
+        state.entries.insert(
+            key,
+            CacheEntry {
+                value,
+                cached_at: Instant::now(),
+            },
+        );
+        true
+    }
+
+    /// Seeds `key` unconditionally and bumps its generation counter.
+    fn seed(&self, key: (String, String), value: bool) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let gen = state.generations.entry(key.clone()).or_insert(0);
+        *gen = gen.wrapping_add(1);
+        state.entries.insert(
             key,
             CacheEntry {
                 value,
@@ -163,13 +209,26 @@ impl FlagCache {
         );
     }
 
-    /// Returns the cached value for `key` if present and younger than `ttl`.
-    fn last_known(&self, key: &(String, String), ttl: Duration) -> Option<bool> {
-        let entries = self
-            .entries
+    /// Removes `key` and bumps its generation even when non-resident so an
+    /// in-flight evaluation cannot repopulate a revoked flag.
+    fn invalidate(&self, key: (String, String)) {
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        entries
+        state.entries.remove(&key);
+        let gen = state.generations.entry(key).or_insert(0);
+        *gen = gen.wrapping_add(1);
+    }
+
+    /// Returns the cached value for `key` if present and younger than `ttl`.
+    fn last_known(&self, key: &(String, String), ttl: Duration) -> Option<bool> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .entries
             .get(key)
             .filter(|entry| entry.cached_at.elapsed() <= ttl)
             .map(|entry| entry.value)
@@ -274,21 +333,35 @@ impl Gate {
         GateDecision::allow()
     }
 
+    /// Seeds the flag cache at startup for `(category, tenant)`.
+    pub fn seed_flag(&self, category: &str, tenant: &str, value: bool) {
+        let key = canonical_key(&format!("nest.{category}"), tenant);
+        self.cache.seed(key, value);
+    }
+
+    /// Invalidates the cached flag value for `(category, tenant)` and bumps
+    /// its generation counter even if the key is not currently cached.
+    pub fn invalidate_flag(&self, category: &str, tenant: &str) {
+        let key = canonical_key(&format!("nest.{category}"), tenant);
+        self.cache.invalidate(key);
+    }
+
     /// Evaluates `flag_key` for `tenant`, falling back to the last-known
-    /// cached value (else `false`) if the provider errors. Mirrors
-    /// `_flag_or_cached` in `apps/api/gating.py`.
+    /// cached value (else `false`) if the provider errors. Uses per-key
+    /// generation CAS so concurrent invalidations never get overwritten.
     fn flag_or_cached(&self, flag_key: &str, tenant: &str) -> bool {
-        let key = (flag_key.to_string(), tenant.to_string());
-        match self.flags.flag_enabled(flag_key, tenant) {
+        let key = canonical_key(flag_key, tenant);
+        let gen_before = self.cache.generation(&key);
+        match self.flags.flag_enabled(&key.0, &key.1) {
             Ok(value) => {
-                self.cache.record(key, value);
+                self.cache.record_if_current(key, gen_before, value);
                 value
             }
             Err(err) => {
                 let cached = self.cache.last_known(&key, self.cache_ttl).unwrap_or(false);
                 warn!(
-                    flag_key,
-                    tenant,
+                    flag_key = %key.0,
+                    tenant = %key.1,
                     cached,
                     error = %err,
                     "flag backend unreachable; falling back to cached value"
@@ -337,6 +410,8 @@ mod tests {
 
     impl FlagProvider for FakeFlagProvider {
         fn flag_enabled(&self, _flag_key: &str, _tenant: &str) -> Result<bool> {
+            #[allow(deprecated)]
+            // fetch_update deprecated in Rust 1.99+; rust-toolchain.toml pins 1.98.0.
             let had_call_left = self
                 .ok_calls_remaining
                 .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
@@ -543,5 +618,34 @@ mod tests {
         let decision = gate.evaluate("analytics", "ns-a", "tenant-a");
         assert!(!decision.allowed);
         assert_eq!(decision.code, TIER_REQUIRED_CODE);
+    }
+
+    #[test]
+    fn seed_invalidate_and_canonical_key_normalization() {
+        let gate = Gate::new(
+            FakeFlagProvider::always_err(),
+            FakeTierProvider(Some("free")),
+        );
+        gate.seed_flag("STREAMING", "  Tenant-A  ", true);
+        assert!(gate.evaluate("streaming", "ns-a", "tenant-a").allowed);
+
+        gate.invalidate_flag("streaming", "TENANT-A");
+        assert!(!gate.evaluate("streaming", "ns-a", "tenant-a").allowed);
+    }
+
+    #[test]
+    fn generation_cas_discards_stale_write_after_non_resident_invalidate() {
+        let cache = FlagCache::default();
+        let key = canonical_key("nest.streaming", "tenant-a");
+        let gen_before = cache.generation(&key);
+        // Simulate concurrent invalidate while key is not yet cached.
+        cache.invalidate(key.clone());
+        assert!(!cache.record_if_current(key.clone(), gen_before, true));
+        assert_eq!(cache.last_known(&key, DEFAULT_CACHE_TTL), None);
+
+        // Fresh generation write succeeds.
+        let fresh_gen = cache.generation(&key);
+        assert!(cache.record_if_current(key.clone(), fresh_gen, true));
+        assert_eq!(cache.last_known(&key, DEFAULT_CACHE_TTL), Some(true));
     }
 }

@@ -1,0 +1,12 @@
+apiVersion: v2
+name: nest-svc-webhooks
+description: Rust gRPC-only outbound control-plane webhook dispatcher (WH-01)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/penguintechinc/nest
+sources:
+  - https://github.com/penguintechinc/nest
+maintainers:
+  - name: PenguinTech
+    email: devops@penguintech.io

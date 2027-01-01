@@ -8,8 +8,8 @@ spec:
   type: {{ .Values.service.type }}
   ports:
     - port: {{ .Values.service.port }}
-      targetPort: metrics
+      targetPort: grpc
       protocol: TCP
-      name: metrics
+      name: grpc
   selector:
     {{- include "nest-svc-streaming.selectorLabels" . | nindent 4 }}
