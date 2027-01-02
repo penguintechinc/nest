@@ -34,6 +34,7 @@ class DbProxyGrpcClient:
         if self._stub is None:
             try:
                 import grpc
+
                 from proto import config_pb2_grpc
 
                 self._channel = grpc.aio.insecure_channel(f"{self.host}:{self.port}")
