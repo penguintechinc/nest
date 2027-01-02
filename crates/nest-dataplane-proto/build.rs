@@ -16,6 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         v1_dir.join("document.proto"),
         v1_dir.join("queue.proto"),
         v1_dir.join("sts.proto"),
+        v1_dir.join("erasure.proto"),
     ];
 
     for proto in &protos {

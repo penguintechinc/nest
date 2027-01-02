@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nest-db-proxy.fullname" . }}
+  labels:
+    {{- include "nest-db-proxy.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: grpc
+      port: {{ .Values.service.grpcPort }}
+      targetPort: grpc
+      protocol: TCP
+    - name: s3
+      port: {{ .Values.service.s3Port }}
+      targetPort: s3
+      protocol: TCP
+    - name: dynamodb
+      port: {{ .Values.service.dynamodbPort }}
+      targetPort: dynamodb
+      protocol: TCP
+    - name: iceberg
+      port: {{ .Values.service.icebergPort }}
+      targetPort: iceberg
+      protocol: TCP
+    - name: postgres
+      port: {{ .Values.service.postgresPort }}
+      targetPort: postgres
+      protocol: TCP
+    - name: mysql
+      port: {{ .Values.service.mysqlPort }}
+      targetPort: mysql
+      protocol: TCP
+    - name: mongo
+      port: {{ .Values.service.mongoPort }}
+      targetPort: mongo
+      protocol: TCP
+    - name: valkey
+      port: {{ .Values.service.valkeyPort }}
+      targetPort: valkey
+      protocol: TCP
+    - name: flight-sql
+      port: {{ .Values.service.flightSqlPort }}
+      targetPort: flight-sql
+      protocol: TCP
+    - name: metrics
+      port: {{ .Values.service.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "nest-db-proxy.selectorLabels" . | nindent 4 }}

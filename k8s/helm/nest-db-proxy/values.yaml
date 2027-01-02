@@ -1,0 +1,123 @@
+# nest-db-proxy — Unified Rust PQ-TLS data-plane proxy & front door.
+# Exposes all 10 documented client-edge ports (:50051, :9000, :8000, :8181,
+# :5432, :3306, :27017, :6379, :32010, :9090). RGW (:7480) is NEVER exposed
+# externally and is locked strictly to loopback / nest-objects SPIFFE identity.
+
+image:
+  repository: ghcr.io/penguintechinc/nest/nest-db-proxy
+  tag: "0.1.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+
+cache:
+  dir: /var/cache/nest-db-proxy
+  sizeLimit: 4Gi
+
+memlock:
+  # 64 MiB (67,108,864 bytes) RLIMIT_MEMLOCK cap solely for PQC ML-KEM/ML-DSA key mlock.
+  rlimitBytes: "67108864"
+  requireMlock: "true"
+
+service:
+  type: ClusterIP
+  grpcPort: 50051
+  s3Port: 9000
+  dynamodbPort: 8000
+  icebergPort: 8181
+  postgresPort: 5432
+  mysqlPort: 3306
+  mongoPort: 27017
+  valkeyPort: 6379
+  flightSqlPort: 32010
+  metricsPort: 9090
+
+probes:
+  liveness:
+    path: /healthz
+    port: 9090
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    port: 9090
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+env:
+  RUST_LOG: info
+  OTEL_SERVICE_NAME: nest-db-proxy
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://nest-otel-collector-opentelemetry-collector.nest.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
+  POSTHOG_HOST: "https://us.i.posthog.com"
+  NEST_VALKEY_ADDR: "nest-valkey.nest.svc.cluster.local:6379"
+  NEST_LAKE_QUERY_ADDR: "https://nest-svc-query.nest.svc.cluster.local:50051"
+  NEST_WIDECOLUMN_ADDR: "https://nest-widecolumn.nest.svc.cluster.local:50051"
+  NEST_RADOSGW_ENDPOINT: "http://127.0.0.1:7480"
+  NEST_TLS_TRUSTSTORE_PATH: "/etc/nest-tls/ca.p12"
+
+secretEnv:
+  posthogApiKey:
+    secretName: nest-db-proxy-secrets
+    secretKey: posthog-api-key
+  stsSigningKey:
+    secretName: nest-db-proxy-secrets
+    secretKey: sts-signing-key
+
+serviceAccount:
+  create: true
+  name: ""
+
+networkPolicy:
+  enabled: true
+  kubeSystemNamespace: kube-system
+  monitoringNamespace: monitoring
+  ingressNamespace: gateway-system
+  radosgwPort: 7480
+  datapoolPostgresPort: 5432
+  datapoolMysqlPort: 3306
+  datapoolMongoPort: 27017
+
+tracingPolicy:
+  enabled: true
+  binaryPath: /app/nest-db-proxy
+
+namespace:
+  name: nest
+  # Pod Security Admission (PSA) restricted profile labels enforced on namespace and pod hints.
+  podSecurityLabels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+    # IPC_LOCK is granted solely for PQC key mlock (bounded to 64 MiB RLIMIT_MEMLOCK).
+    add:
+      - IPC_LOCK
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

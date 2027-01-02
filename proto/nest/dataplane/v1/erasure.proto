@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+import "nest/dataplane/v1/common.proto";
+
+// Internal SPIFFE-mTLS GDPR/DSAR erasure target service implemented by each
+// Nest data-plane engine. Statutory erasure is always un-gated across Free,
+// Professional, and Enterprise tiers.
+service ErasureTargetService {
+  // Erase all records belonging to a subject within a tenant for the target engine.
+  rpc EraseSubject(EraseSubjectRequest) returns (EraseSubjectResponse);
+  // Cryptographically shred a tenant's KEK and purge associated engine state.
+  rpc CryptoShredTenant(CryptoShredTenantRequest) returns (CryptoShredTenantResponse);
+}
+
+// Target data-plane storage or query engine for a statutory erasure request.
+enum ErasureEngineKind {
+  ERASURE_ENGINE_KIND_UNSPECIFIED = 0;
+  ERASURE_ENGINE_KIND_POSTGRES = 1;
+  ERASURE_ENGINE_KIND_FERRETDB = 2;
+  ERASURE_ENGINE_KIND_PGMQ = 3;
+  ERASURE_ENGINE_KIND_WIDE_COLUMN = 4;
+  ERASURE_ENGINE_KIND_ICEBERG = 5;
+  ERASURE_ENGINE_KIND_OBJECT = 6;
+}
+
+// Request to erase all data owned by a single subject within a tenant.
+message EraseSubjectRequest {
+  string api_version = 1;  // required: "v1"
+  string tenant_uuid = 2;
+  string subject_uuid = 3;
+  ErasureEngineKind engine_kind = 4;
+  TenantContext tenant = 5;
+}
+
+// Outcome of a subject erasure operation against a single engine.
+message EraseSubjectResponse {
+  string api_version = 1;
+  uint64 deleted_count = 2;
+  bool compacted = 3;
+  bool cache_invalidated = 4;
+  repeated ErrorDetail errors = 5;
+}
+
+// Request to destroy a tenant's KEK (crypto-shred) and invalidate cached state.
+message CryptoShredTenantRequest {
+  string api_version = 1;  // required: "v1"
+  string tenant_uuid = 2;
+  ErasureEngineKind engine_kind = 3;
+  TenantContext tenant = 4;
+}
+
+// Outcome of a full-tenant cryptographic shredding operation.
+message CryptoShredTenantResponse {
+  string api_version = 1;
+  bool key_destroyed = 2;
+  uint64 deleted_count = 3;
+  bool compacted = 4;
+  bool cache_invalidated = 5;
+  repeated ErrorDetail errors = 6;
+}

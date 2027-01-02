@@ -7,6 +7,7 @@
 
 pub mod async_jobs;
 pub mod duckdb_worker;
+pub mod erasure;
 pub mod error;
 pub mod iceberg_catalog;
 pub mod metering;

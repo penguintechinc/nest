@@ -244,6 +244,19 @@ pub trait CatalogSqlStore: Send + Sync {
         table_name: &str,
         commit: &CommitTableRequest,
     ) -> Result<IcebergTableMetadata>;
+
+    /// Expires historical snapshots older than `max_snapshot_age_ms` while keeping
+    /// at least `retain_last` most recent snapshots (and always retaining the current
+    /// active snapshot). Returns updated metadata and the list of expired snapshots.
+    async fn expire_snapshots(
+        &self,
+        tenant_uuid: Uuid,
+        warehouse_uuid: Uuid,
+        namespace: &str,
+        table_name: &str,
+        retain_last: usize,
+        max_snapshot_age_ms: u64,
+    ) -> Result<(IcebergTableMetadata, Vec<IcebergSnapshot>)>;
 }
 
 /// Embedded SQLite-backed [`CatalogSqlStore`] for deterministic restart-persistence
@@ -559,6 +572,82 @@ impl CatalogSqlStore for SqliteCatalogStore {
             .map_err(|e| LakeError::Storage(format!("sqlite commit tx: {e}")))?;
         Ok(meta)
     }
+
+    async fn expire_snapshots(
+        &self,
+        tenant_uuid: Uuid,
+        warehouse_uuid: Uuid,
+        namespace: &str,
+        table_name: &str,
+        retain_last: usize,
+        max_snapshot_age_ms: u64,
+    ) -> Result<(IcebergTableMetadata, Vec<IcebergSnapshot>)> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| LakeError::Internal("sqlite mutex poisoned".to_string()))?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| LakeError::Storage(format!("sqlite begin expire tx: {e}")))?;
+
+        let raw: String = tx
+            .query_row(
+                "SELECT metadata_json FROM iceberg_tables
+                 WHERE tenant_uuid = ?1 AND warehouse_uuid = ?2 AND namespace = ?3 AND table_name = ?4",
+                rusqlite::params![
+                    tenant_uuid.to_string(),
+                    warehouse_uuid.to_string(),
+                    namespace,
+                    table_name
+                ],
+                |r| r.get(0),
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    LakeError::NotFound(format!("table {namespace}.{table_name} not found"))
+                }
+                other => LakeError::Storage(format!("sqlite expire load: {other}")),
+            })?;
+
+        let mut meta: IcebergTableMetadata = serde_json::from_str(&raw)
+            .map_err(|e| LakeError::Internal(format!("deserialize metadata: {e}")))?;
+        let expected_version = meta.metadata_version;
+        let expired = prune_expired_snapshots(&mut meta, retain_last, max_snapshot_age_ms);
+        if expired.is_empty() {
+            return Ok((meta, expired));
+        }
+
+        let new_version = expected_version + 1;
+        meta.metadata_version = new_version;
+        let updated_json = serde_json::to_string(&meta)
+            .map_err(|e| LakeError::Internal(format!("serialize metadata: {e}")))?;
+        let rows = tx
+            .execute(
+                "UPDATE iceberg_tables
+                 SET metadata_version = ?1, current_snapshot_id = ?2, metadata_json = ?3
+                 WHERE tenant_uuid = ?4 AND warehouse_uuid = ?5 AND namespace = ?6 AND table_name = ?7
+                   AND metadata_version = ?8",
+                rusqlite::params![
+                    new_version,
+                    meta.current_snapshot_id,
+                    updated_json,
+                    tenant_uuid.to_string(),
+                    warehouse_uuid.to_string(),
+                    namespace,
+                    table_name,
+                    expected_version
+                ],
+            )
+            .map_err(|e| LakeError::Storage(format!("sqlite expire update: {e}")))?;
+        if rows != 1 {
+            return Err(LakeError::CommitConflict(
+                "concurrent modification detected during expire_snapshots".to_string(),
+            ));
+        }
+        tx.commit()
+            .map_err(|e| LakeError::Storage(format!("sqlite expire commit: {e}")))?;
+        Ok((meta, expired))
+    }
 }
 
 /// PostgreSQL 17 `DataPool(postgres)` implementation of [`CatalogSqlStore`].
@@ -795,6 +884,87 @@ impl CatalogSqlStore for PostgresCatalogStore {
         }
         Ok(meta)
     }
+
+    async fn expire_snapshots(
+        &self,
+        tenant_uuid: Uuid,
+        warehouse_uuid: Uuid,
+        namespace: &str,
+        table_name: &str,
+        retain_last: usize,
+        max_snapshot_age_ms: u64,
+    ) -> Result<(IcebergTableMetadata, Vec<IcebergSnapshot>)> {
+        let mut meta = self
+            .load_table(tenant_uuid, warehouse_uuid, namespace, table_name)
+            .await?;
+        let expected_version = meta.metadata_version;
+        let expired = prune_expired_snapshots(&mut meta, retain_last, max_snapshot_age_ms);
+        if expired.is_empty() {
+            return Ok((meta, expired));
+        }
+        let new_version = expected_version + 1;
+        meta.metadata_version = new_version;
+        let updated_json = serde_json::to_string(&meta)
+            .map_err(|e| LakeError::Internal(format!("serialize metadata: {e}")))?;
+        let t = tenant_uuid.to_string();
+        let w = warehouse_uuid.to_string();
+        let rows = self
+            .client
+            .execute(
+                "UPDATE iceberg_tables
+                 SET metadata_version = $1, current_snapshot_id = $2, metadata_json = $3
+                 WHERE tenant_uuid = $4 AND warehouse_uuid = $5 AND namespace = $6 AND table_name = $7
+                   AND metadata_version = $8",
+                &[
+                    &new_version,
+                    &meta.current_snapshot_id,
+                    &updated_json,
+                    &t,
+                    &w,
+                    &namespace,
+                    &table_name,
+                    &expected_version,
+                ],
+            )
+            .await
+            .map_err(|e| LakeError::Storage(format!("pg expire update: {e}")))?;
+        if rows != 1 {
+            return Err(LakeError::CommitConflict(
+                "concurrent modification detected during expire_snapshots".to_string(),
+            ));
+        }
+        Ok((meta, expired))
+    }
+}
+
+fn prune_expired_snapshots(
+    meta: &mut IcebergTableMetadata,
+    retain_last: usize,
+    max_snapshot_age_ms: u64,
+) -> Vec<IcebergSnapshot> {
+    let keep_count = retain_last.max(1);
+    if meta.snapshots.len() <= keep_count {
+        return Vec::new();
+    }
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let keep_from = meta.snapshots.len().saturating_sub(keep_count);
+    let mut kept = Vec::with_capacity(meta.snapshots.len());
+    let mut expired = Vec::new();
+    for (idx, snap) in meta.snapshots.drain(..).enumerate() {
+        let is_current = meta.current_snapshot_id == Some(snap.snapshot_id);
+        let snap_ts = u64::try_from(snap.timestamp_ms).unwrap_or(0);
+        let age_ms = now_ms.saturating_sub(snap_ts);
+        if idx >= keep_from || is_current || age_ms < max_snapshot_age_ms {
+            kept.push(snap);
+        } else {
+            expired.push(snap);
+        }
+    }
+    meta.snapshots = kept;
+    expired
 }
 
 /// Persistent Iceberg REST OpenAPI v1 catalog backed by [`CatalogSqlStore`].
@@ -983,6 +1153,32 @@ impl PostgresIcebergCatalog {
             .commit_table(tenant_uuid, warehouse_uuid, namespace, table_name, &commit)
             .await?;
         Ok(self.build_load_response(meta))
+    }
+
+    /// Expires historical snapshots older than `max_snapshot_age_ms` while retaining
+    /// at least `retain_last` most recent snapshots. Returns the updated table response
+    /// and the list of expired snapshots for orphan Parquet cleanup.
+    pub async fn expire_snapshots(
+        &self,
+        tenant_uuid: Uuid,
+        warehouse_uuid: Uuid,
+        namespace: &str,
+        table_name: &str,
+        retain_last: usize,
+        max_snapshot_age_ms: u64,
+    ) -> Result<(LoadTableResponse, Vec<IcebergSnapshot>)> {
+        let (meta, expired) = self
+            .store
+            .expire_snapshots(
+                tenant_uuid,
+                warehouse_uuid,
+                namespace,
+                table_name,
+                retain_last,
+                max_snapshot_age_ms,
+            )
+            .await?;
+        Ok((self.build_load_response(meta), expired))
     }
 
     /// Estimates scan bytes for a table by inspecting its current active snapshot's
@@ -1367,17 +1563,83 @@ mod tests {
             Err(LakeError::SandboxDenied(_))
         ));
 
-        // Bad REST prefix returns 400.
+        // expire_snapshots no-op when table has <= retain_last snapshots, and NotFound for missing table.
+        let (_, expired_none) = cat
+            .expire_snapshots(tenant, wh, "ns1", "t1", 1, 0)
+            .await
+            .expect("expire noop");
+        assert!(expired_none.is_empty());
+        assert!(matches!(
+            cat.expire_snapshots(tenant, wh, "ns1", "missing", 1, 0)
+                .await,
+            Err(LakeError::NotFound(_))
+        ));
+
+        // Bad REST prefixes and error paths across all Iceberg REST handlers.
         let app = cat.into_rest_router();
-        let resp = app
+        for bad_uri in [
+            "/v1/not-a-valid-prefix/namespaces",
+            "/v1/not-a-valid-prefix/namespaces/ns1/tables",
+            "/v1/not-a-valid-prefix/namespaces/ns1/tables/t1",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(Request::get(bad_uri).body(Body::empty()).expect("req"))
+                .await
+                .expect("resp");
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // POST error paths (bad prefix + missing table).
+        let create_ns_bad = app
             .clone()
             .oneshot(
-                Request::get("/v1/not-a-valid-prefix/namespaces")
+                Request::post("/v1/badprefix/namespaces")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"namespace":["x"]}"#))
+                    .expect("req"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(create_ns_bad.status(), StatusCode::BAD_REQUEST);
+
+        let create_tbl_bad = app
+            .clone()
+            .oneshot(
+                Request::post("/v1/badprefix/namespaces/ns1/tables")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"t","schema":{"schema_id":0,"fields":[]}}"#,
+                    ))
+                    .expect("req"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(create_tbl_bad.status(), StatusCode::BAD_REQUEST);
+
+        let commit_bad = app
+            .clone()
+            .oneshot(
+                Request::post("/v1/badprefix/namespaces/ns1/tables/t1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"expected_snapshot_id":null,"expected_metadata_version":1,"new_snapshot":{"snapshot_id":1,"timestamp_ms":1,"manifest_list":"s3://x","total_data_bytes":0,"total_data_files":0}}"#,
+                    ))
+                    .expect("req"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(commit_bad.status(), StatusCode::BAD_REQUEST);
+
+        let missing_tbl = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/v1/{tenant}_{wh}/namespaces/ns1/tables/nope"))
                     .body(Body::empty())
                     .expect("req"),
             )
             .await
             .expect("resp");
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(missing_tbl.status(), StatusCode::NOT_FOUND);
     }
 }
