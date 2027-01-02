@@ -188,6 +188,23 @@ impl NvmeSstCacheStore {
             path
         })
     }
+
+    /// Removes all cached SST files from the L2 NVMe directory and resets index tracking.
+    /// Invoked during statutory GDPR/DSAR erasure so erased blocks cannot linger on disk.
+    pub async fn clear_all(&self) -> usize {
+        let paths: Vec<PathBuf> = {
+            let mut guard = self.index.lock();
+            let drained: Vec<PathBuf> = guard.entries.drain().map(|(_, (p, _))| p).collect();
+            guard.order.clear();
+            guard.total_bytes = 0;
+            drained
+        };
+        let count = paths.len();
+        for path in paths {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        count
+    }
 }
 
 impl Debug for NvmeSstCacheStore {
@@ -587,6 +604,24 @@ impl WideColumnShardEngine {
             .flush()
             .await
             .map_err(|e| WideColumnError::from_slatedb(self.shard_id, e))
+    }
+
+    /// Forces a major compaction/flush of WAL and memtable tombstones to object storage
+    /// and purges any cached L2 NVMe SST files so erased records cannot be served from cache.
+    pub async fn compact(&self) -> Result<()> {
+        self.db
+            .flush()
+            .await
+            .map_err(|e| WideColumnError::from_slatedb(self.shard_id, e))?;
+        if let Some(ref nvme) = self.nvme_cache {
+            let evicted = nvme.clear_all().await;
+            debug!(
+                shard_id = self.shard_id,
+                evicted_sst_files = evicted,
+                "invalidated L2 NVMe SST cache after compaction"
+            );
+        }
+        Ok(())
     }
 
     /// Gracefully closes the underlying `SlateDB` instance, flushing pending buffers.

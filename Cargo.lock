@@ -2369,6 +2369,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "nest-dbproxy-parity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "hex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nest-dataplane-proto",
+ "nest-gating",
+ "nest-lake-query",
+ "nest-objects",
+ "nest-pg-slice",
+ "nest-widecolumn",
+ "object_store",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "parking_lot 0.12.5",
+ "prost",
+ "prost-types",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sqlparser",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "tower",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "nest-gating"
 version = "0.1.0"
 dependencies = [

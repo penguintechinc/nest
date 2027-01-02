@@ -1,0 +1,24 @@
+# Alpha environment overrides for dal2alpha cluster.
+image:
+  repository: ghcr.io/penguintechinc/nest/nest-db-proxy
+  tag: "alpha-latest"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+memlock:
+  rlimitBytes: "67108864"
+  requireMlock: "false"
+
+env:
+  RUST_LOG: debug
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=alpha"

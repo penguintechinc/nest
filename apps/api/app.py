@@ -39,6 +39,10 @@ from handlers import (
 )
 from handlers.anomaly import list_anomalies
 from handlers.cost import get_cost_report, get_cost_summary
+from handlers.dataplane_redirect import (
+    redirect_object_operation,
+    redirect_query_operation,
+)
 from handlers.import_handler import (
     introspect_imported_resource,
     migrate_to_managed,
@@ -487,6 +491,40 @@ def create_app(
     async def test_webhook_route(tenant_id: str, webhook_id: str):
         """Send a test webhook event."""
         return await test_webhook(webhook_store, webhook_id)
+
+    # Track A streaming cutover: zero-buffer 307 redirects to nest-db-proxy
+    @app.route(
+        "/api/v1/tenants/<tenant_id>/objects/<path:object_key>",
+        methods=["GET", "HEAD"],
+    )
+    @require_scope("object:read")
+    async def get_object_redirect_route(tenant_id: str, object_key: str):
+        """Redirect object reads/heads to nest-db-proxy with an STS token."""
+        return await redirect_object_operation(tenant_id, object_key)
+
+    @app.route(
+        "/api/v1/tenants/<tenant_id>/objects/<path:object_key>",
+        methods=["PUT"],
+    )
+    @require_scope("object:write")
+    async def put_object_redirect_route(tenant_id: str, object_key: str):
+        """Redirect object writes to nest-db-proxy with an STS token."""
+        return await redirect_object_operation(tenant_id, object_key)
+
+    @app.route(
+        "/api/v1/tenants/<tenant_id>/objects/<path:object_key>",
+        methods=["DELETE"],
+    )
+    @require_scope("object:delete")
+    async def delete_object_redirect_route(tenant_id: str, object_key: str):
+        """Redirect object deletes to nest-db-proxy with an STS token."""
+        return await redirect_object_operation(tenant_id, object_key)
+
+    @app.route("/api/v1/tenants/<tenant_id>/query", methods=["POST"])
+    @require_scope("query:read")
+    async def query_redirect_route(tenant_id: str):
+        """Redirect data-plane queries to nest-db-proxy with an STS token."""
+        return await redirect_query_operation(tenant_id)
 
     if rp is None:
         rp = AsgiClaimsAdapter(HardenedRP.from_env())

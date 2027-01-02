@@ -1,0 +1,31 @@
+{{- if .Values.tracingPolicy.enabled }}
+# Enforced Tetragon TracingPolicyNamespaced: allowlists exclusively the static
+# Rust /app/nest-db-proxy binary and terminates any unallowlisted execve with
+# Sigkill (plus Override return on security_bprm_check).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: {{ include "nest-db-proxy.fullname" . }}-exec-allowlist
+  labels:
+    {{- include "nest-db-proxy.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nest-db-proxy.selectorLabels" . | nindent 6 }}
+  kprobes:
+    - call: security_bprm_check
+      syscall: false
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: NotEqual
+              values:
+                - {{ .Values.tracingPolicy.binaryPath | quote }}
+          matchActions:
+            - action: Override
+              argError: -1
+            - action: Sigkill
+{{- end }}

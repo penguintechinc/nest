@@ -88,7 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_set_decodes_and_includes_all_six_services() {
+    fn descriptor_set_decodes_and_includes_all_seven_services() {
         let fds = prost_types::FileDescriptorSet::decode(FILE_DESCRIPTOR_SET)
             .expect("descriptor set must decode");
         let service_names: Vec<String> = fds
@@ -103,6 +103,7 @@ mod tests {
             "DocumentService",
             "QueueService",
             "StsService",
+            "ErasureTargetService",
         ] {
             assert!(
                 service_names.iter().any(|name| name == expected),

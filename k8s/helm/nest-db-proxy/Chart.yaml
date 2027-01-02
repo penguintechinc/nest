@@ -1,0 +1,12 @@
+apiVersion: v2
+name: nest-db-proxy
+description: Unified PQ-TLS Rust data-plane front door (gRPC, S3, DynamoDB, Iceberg/Athena, PG, MySQL, Mongo OP_MSG, Valkey, Flight SQL)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/penguintechinc/nest
+sources:
+  - https://github.com/penguintechinc/nest
+maintainers:
+  - name: PenguinTech
+    email: devops@penguintech.io

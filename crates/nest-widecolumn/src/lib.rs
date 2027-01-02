@@ -7,6 +7,7 @@
 
 pub mod dynamodb_json;
 pub mod engine;
+pub mod erasure;
 pub mod error;
 pub mod expressions;
 pub mod grpc_service;
@@ -24,6 +25,11 @@ pub use engine::{
     build_nest_objects_s3_store, NvmeSstCacheStore, ShardEngineConfig, WideColumnShardEngine,
     DEFAULT_L1_RAM_CACHE_BYTES, DEFAULT_L2_NVME_CACHE_BYTES, DEFAULT_NVME_CACHE_DIR,
     DEFAULT_OBJECTS_ENDPOINT,
+};
+pub use erasure::{
+    default_subject_key_prefix, default_tenant_key_prefix, prefix_end_bound, ErasureTier,
+    InMemoryKeyShredder, KeyShredder, TenantCryptoShredReport, WideColumnEraser,
+    WideColumnErasureReport, WideColumnErasureRequest,
 };
 pub use error::{CancellationReason, Result, WideColumnError};
 pub use expressions::{

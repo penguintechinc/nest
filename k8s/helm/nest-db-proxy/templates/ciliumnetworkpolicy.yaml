@@ -1,0 +1,132 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default-deny CiliumNetworkPolicy for nest-db-proxy:
+# - Ingress: kubelet health/readiness probes, Prometheus scrape on :9090, and
+#   same-namespace / ingress-gateway callers on the 9 client-edge ports.
+#   radosgw (:7480) is NEVER exposed to external or Service callers.
+# - Egress: strictly scoped to DNS (:53), kube-apiserver, DataPool backends,
+#   nest-lake-query (:50051), nest-widecolumn (:50051), valkey (:6379),
+#   otel-collector (:4317/:4318), and radosgw (:7480) locked to loopback /
+#   nest-objects SPIFFE identity.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "nest-db-proxy.fullname" . }}
+  labels:
+    {{- include "nest-db-proxy.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "nest-db-proxy.selectorLabels" . | nindent 6 }}
+  ingress:
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.metricsPort }}"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.monitoringNamespace }}
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.metricsPort }}"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Release.Namespace }}
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.ingressNamespace }}
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.grpcPort }}"
+              protocol: TCP
+            - port: "{{ .Values.service.s3Port }}"
+              protocol: TCP
+            - port: "{{ .Values.service.dynamodbPort }}"
+              protocol: TCP
+            - port: "{{ .Values.service.icebergPort }}"
+              protocol: TCP
+            - port: "{{ .Values.service.postgresPort }}"
+              protocol: TCP
+            - port: "{{ .Values.service.mysqlPort }}"
+              protocol: TCP
+            - port: "{{ .Values.service.mongoPort }}"
+              protocol: TCP
+            - port: "{{ .Values.service.valkeyPort }}"
+              protocol: TCP
+            - port: "{{ .Values.service.flightSqlPort }}"
+              protocol: TCP
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.kubeSystemNamespace }}
+            "k8s:k8s-app": kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/part-of: nest-datapool
+        - matchLabels:
+            app.kubernetes.io/component: datapool
+      toPorts:
+        - ports:
+            - port: "{{ .Values.networkPolicy.datapoolPostgresPort }}"
+              protocol: TCP
+            - port: "{{ .Values.networkPolicy.datapoolMysqlPort }}"
+              protocol: TCP
+            - port: "{{ .Values.networkPolicy.datapoolMongoPort }}"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nest-svc-query
+        - matchLabels:
+            app.kubernetes.io/name: nest-lake-query
+        - matchLabels:
+            app.kubernetes.io/name: nest-widecolumn
+      toPorts:
+        - ports:
+            - port: "50051"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nest-valkey
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nest-otel-collector
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+            - port: "4318"
+              protocol: TCP
+    # Lock radosgw (:7480) strictly to loopback (127.0.0.1/32) or the
+    # nest-objects SPIFFE ServiceAccount identity — never reachable from peers.
+    - toCIDR:
+        - "127.0.0.1/32"
+      toPorts:
+        - ports:
+            - port: "{{ .Values.networkPolicy.radosgwPort }}"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nest-objects
+            "k8s:io.cilium.k8s.policy.serviceaccount": nest-objects
+      toPorts:
+        - ports:
+            - port: "{{ .Values.networkPolicy.radosgwPort }}"
+              protocol: TCP
+{{- end }}

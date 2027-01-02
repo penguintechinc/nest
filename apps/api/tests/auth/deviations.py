@@ -59,6 +59,10 @@ LEGACY_SCOPES: Mapping[tuple[str, str], str] = MappingProxyType(
         ("PATCH", "/api/v1/tenants/<tenant_id>/webhooks/<webhook_id>"): "webhooks:write",
         ("DELETE", "/api/v1/tenants/<tenant_id>/webhooks/<webhook_id>"): "webhooks:delete",
         ("POST", "/api/v1/tenants/<tenant_id>/webhooks/<webhook_id>/test"): "webhooks:write",
+        ("GET", "/api/v1/tenants/<tenant_id>/objects/<path:object_key>"): "object:read",
+        ("PUT", "/api/v1/tenants/<tenant_id>/objects/<path:object_key>"): "object:write",
+        ("DELETE", "/api/v1/tenants/<tenant_id>/objects/<path:object_key>"): "object:delete",
+        ("POST", "/api/v1/tenants/<tenant_id>/query"): "query:read",
     }
 )  # fmt: skip
 
@@ -69,7 +73,7 @@ APPROVED_SCOPE_DEVIATIONS: Mapping[tuple[str, str], str] = MappingProxyType({})
 
 # Ratchets, asserted EXACTLY (never >=). Registered-route counts at Task 6:
 #   24 authed Python-only routes (all legacy) + 0 Go-gateway routes (they land in Tasks 12-23).
-EXPECTED_LEGACY_ROUTES = 30
+EXPECTED_LEGACY_ROUTES = 34
 EXPECTED_GATEWAY_ROUTES = 0
 # Auth-matrix: 221 recorded cases; 13 routes x 5 authenticated kinds hit a route the hub has
 # not registered yet, so only their token-level (ASGI) half can be compared today.

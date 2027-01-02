@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "crates/nest-dataplane-proto",
   "crates/nest-datapool-types",
+  "crates/nest-dbproxy-parity",
   "crates/nest-gating",
   "crates/nest-lake-query",
   "crates/nest-objects",

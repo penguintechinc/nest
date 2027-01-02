@@ -1,0 +1,162 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nest-db-proxy.fullname" . }}
+  labels:
+    {{- include "nest-db-proxy.labels" . | nindent 4 }}
+    {{- range $k, $v := .Values.namespace.podSecurityLabels }}
+    {{ $k }}: {{ $v | quote }}
+    {{- end }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "nest-db-proxy.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nest-db-proxy.selectorLabels" . | nindent 8 }}
+        {{- range $k, $v := .Values.namespace.podSecurityLabels }}
+        {{ $k }}: {{ $v | quote }}
+        {{- end }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.service.metricsPort | quote }}
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ include "nest-db-proxy.serviceAccountName" . }}
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+        runAsUser: {{ .Values.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.securityContext.runAsGroup }}
+        fsGroup: {{ .Values.securityContext.fsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ .Chart.Name }}
+          image: {{ include "nest-db-proxy.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.service.grpcPort }}
+              protocol: TCP
+            - name: s3
+              containerPort: {{ .Values.service.s3Port }}
+              protocol: TCP
+            - name: dynamodb
+              containerPort: {{ .Values.service.dynamodbPort }}
+              protocol: TCP
+            - name: iceberg
+              containerPort: {{ .Values.service.icebergPort }}
+              protocol: TCP
+            - name: postgres
+              containerPort: {{ .Values.service.postgresPort }}
+              protocol: TCP
+            - name: mysql
+              containerPort: {{ .Values.service.mysqlPort }}
+              protocol: TCP
+            - name: mongo
+              containerPort: {{ .Values.service.mongoPort }}
+              protocol: TCP
+            - name: valkey
+              containerPort: {{ .Values.service.valkeyPort }}
+              protocol: TCP
+            - name: flight-sql
+              containerPort: {{ .Values.service.flightSqlPort }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.service.metricsPort }}
+              protocol: TCP
+          securityContext:
+            runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+            runAsUser: {{ .Values.securityContext.runAsUser }}
+            runAsGroup: {{ .Values.securityContext.runAsGroup }}
+            allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
+            readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
+            seccompProfile:
+              type: RuntimeDefault
+            # Drop ALL capabilities; add IPC_LOCK solely for PQC key mlock (64 MiB RLIMIT_MEMLOCK).
+            capabilities:
+              {{- toYaml .Values.securityContext.capabilities | nindent 14 }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: {{ .Values.probes.liveness.port }}
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: {{ .Values.probes.readiness.port }}
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NEST_DBPROXY_CACHE_DIR
+              value: {{ .Values.cache.dir | quote }}
+            - name: NEST_OBJECTS_RLIMIT_MEMLOCK_BYTES
+              value: {{ .Values.memlock.rlimitBytes | quote }}
+            - name: NEST_OBJECTS_REQUIRE_MLOCK
+              value: {{ .Values.memlock.requireMlock | quote }}
+            - name: POSTHOG_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretEnv.posthogApiKey.secretName }}
+                  key: {{ .Values.secretEnv.posthogApiKey.secretKey }}
+                  optional: true
+            - name: NEST_STS_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretEnv.stsSigningKey.secretName }}
+                  key: {{ .Values.secretEnv.stsSigningKey.secretKey }}
+                  optional: true
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: cache
+              mountPath: {{ .Values.cache.dir }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: cache
+          emptyDir:
+            sizeLimit: {{ .Values.cache.sizeLimit }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

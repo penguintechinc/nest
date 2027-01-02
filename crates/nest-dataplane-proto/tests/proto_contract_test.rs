@@ -9,6 +9,10 @@ use nest_dataplane_proto::nest::dataplane::v1::document_service_client::Document
 use nest_dataplane_proto::nest::dataplane::v1::document_service_server::{
     DocumentService, DocumentServiceServer,
 };
+use nest_dataplane_proto::nest::dataplane::v1::erasure_target_service_client::ErasureTargetServiceClient;
+use nest_dataplane_proto::nest::dataplane::v1::erasure_target_service_server::{
+    ErasureTargetService, ErasureTargetServiceServer,
+};
 use nest_dataplane_proto::nest::dataplane::v1::object_service_client::ObjectServiceClient;
 use nest_dataplane_proto::nest::dataplane::v1::object_service_server::{
     ObjectService, ObjectServiceServer,
@@ -36,10 +40,12 @@ use nest_dataplane_proto::nest::dataplane::v1::{
     BatchWriteItemRequest, BatchWriteItemResponse, ByteRange, CancelAsyncJobRequest,
     CancelAsyncJobResponse, ChangeMessageVisibilityRequest, ChangeMessageVisibilityResponse,
     CompleteMultipartUploadRequest, CompleteMultipartUploadResponse, CreateMultipartUploadRequest,
-    CreateMultipartUploadResponse, CreateQueueRequest, CreateQueueResponse, DeleteDocumentsRequest,
+    CreateMultipartUploadResponse, CreateQueueRequest, CreateQueueResponse,
+    CryptoShredTenantRequest, CryptoShredTenantResponse, DeleteDocumentsRequest,
     DeleteDocumentsResponse, DeleteItemRequest, DeleteItemResponse, DeleteObjectRequest,
     DeleteObjectResponse, DeleteQueueRequest, DeleteQueueResponse, DocumentChunk, DocumentEncoding,
-    ExecuteQueryRequest, ExecuteUnaryResponse, FetchAsyncResultsRequest, FetchAsyncResultsResponse,
+    EraseSubjectRequest, EraseSubjectResponse, ErasureEngineKind, ExecuteQueryRequest,
+    ExecuteUnaryResponse, FetchAsyncResultsRequest, FetchAsyncResultsResponse,
     FindDocumentsRequest, GetAsyncJobRequest, GetAsyncJobResponse, GetItemRequest, GetItemResponse,
     GetObjectChunk, GetObjectRequest, GetQueueAttributesRequest, GetQueueAttributesResponse,
     HeadObjectRequest, HeadObjectResponse, InsertDocumentsRequest, InsertDocumentsResponse,
@@ -715,6 +721,48 @@ impl StsService for MockDataplane {
     }
 }
 
+#[tonic::async_trait]
+impl ErasureTargetService for MockDataplane {
+    async fn erase_subject(
+        &self,
+        request: Request<EraseSubjectRequest>,
+    ) -> Result<Response<EraseSubjectResponse>, Status> {
+        let req = request.into_inner();
+        require_api_version_v1(&req.api_version)?;
+        if req.tenant_uuid.is_empty() || req.subject_uuid.is_empty() {
+            return Err(Status::invalid_argument(
+                "tenant_uuid and subject_uuid are required",
+            ));
+        }
+        Ok(Response::new(EraseSubjectResponse {
+            api_version: API_VERSION_V1.to_string(),
+            deleted_count: 3,
+            compacted: true,
+            cache_invalidated: true,
+            errors: vec![],
+        }))
+    }
+
+    async fn crypto_shred_tenant(
+        &self,
+        request: Request<CryptoShredTenantRequest>,
+    ) -> Result<Response<CryptoShredTenantResponse>, Status> {
+        let req = request.into_inner();
+        require_api_version_v1(&req.api_version)?;
+        if req.tenant_uuid.is_empty() {
+            return Err(Status::invalid_argument("tenant_uuid is required"));
+        }
+        Ok(Response::new(CryptoShredTenantResponse {
+            api_version: API_VERSION_V1.to_string(),
+            key_destroyed: true,
+            deleted_count: 1,
+            compacted: true,
+            cache_invalidated: true,
+            errors: vec![],
+        }))
+    }
+}
+
 async fn start_duplex_server() -> Result<Channel, Box<dyn std::error::Error>> {
     let (client_io, server_io) = tokio::io::duplex(65_536);
     tokio::spawn(async move {
@@ -725,6 +773,7 @@ async fn start_duplex_server() -> Result<Channel, Box<dyn std::error::Error>> {
             .add_service(DocumentServiceServer::new(MockDataplane))
             .add_service(QueueServiceServer::new(MockDataplane))
             .add_service(StsServiceServer::new(MockDataplane))
+            .add_service(ErasureTargetServiceServer::new(MockDataplane))
             .serve_with_incoming(tokio_stream::iter(vec![Ok::<_, std::io::Error>(server_io)]))
             .await;
     });
@@ -755,7 +804,7 @@ fn sample_tenant() -> TenantContext {
 }
 
 #[test]
-fn descriptor_completeness_covers_all_six_services_and_request_api_version() {
+fn descriptor_completeness_covers_all_seven_services_and_request_api_version() {
     let fds = prost_types::FileDescriptorSet::decode(FILE_DESCRIPTOR_SET)
         .expect("file descriptor set must decode");
 
@@ -880,6 +929,10 @@ fn descriptor_completeness_covers_all_six_services_and_request_api_version() {
             "StsService",
             &["AssumeWithWebIdentity", "AssumeWithSpiffeSvid"][..],
         ),
+        (
+            "ErasureTargetService",
+            &["EraseSubject", "CryptoShredTenant"][..],
+        ),
     ];
 
     for (svc_name, expected_methods) in expected_services {
@@ -896,7 +949,7 @@ fn descriptor_completeness_covers_all_six_services_and_request_api_version() {
 }
 
 #[tokio::test]
-async fn duplex_rpc_exercises_all_six_services_and_rejects_bad_api_version(
+async fn duplex_rpc_exercises_all_seven_services_and_rejects_bad_api_version(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let channel = start_duplex_server().await?;
 
@@ -1055,7 +1108,7 @@ async fn duplex_rpc_exercises_all_six_services_and_rejects_bad_api_version(
     assert!(ack_resp.acked);
 
     // 6. StsService: AssumeWithSpiffeSvid + AssumeWithWebIdentity
-    let mut sts_client = StsServiceClient::new(channel);
+    let mut sts_client = StsServiceClient::new(channel.clone());
     let sts_resp = sts_client
         .assume_with_spiffe_svid(AssumeWithSpiffeSvidRequest {
             api_version: API_VERSION_V1.to_string(),
@@ -1069,6 +1122,48 @@ async fn duplex_rpc_exercises_all_six_services_and_rejects_bad_api_version(
     let creds = sts_resp.credentials.ok_or("missing TemporaryCredentials")?;
     assert!(!creds.access_key_id.is_empty());
     assert!(creds.expires_at_unix_ms > 0);
+
+    // 7. ErasureTargetService: EraseSubject + CryptoShredTenant + bad api_version rejection
+    let mut erasure_client = ErasureTargetServiceClient::new(channel);
+    let bad_erase = erasure_client
+        .erase_subject(EraseSubjectRequest {
+            api_version: "v2".to_string(),
+            tenant_uuid: "0193f8a2-7c11-7000-8000-4a91c0ffee01".to_string(),
+            subject_uuid: "0193f8a2-7c11-7000-8000-4a91c0ffee99".to_string(),
+            engine_kind: ErasureEngineKind::WideColumn as i32,
+            tenant: Some(sample_tenant()),
+        })
+        .await
+        .expect_err("non-v1 api_version must be rejected");
+    assert_eq!(bad_erase.code(), Code::Unimplemented);
+
+    let erase_resp = erasure_client
+        .erase_subject(EraseSubjectRequest {
+            api_version: API_VERSION_V1.to_string(),
+            tenant_uuid: "0193f8a2-7c11-7000-8000-4a91c0ffee01".to_string(),
+            subject_uuid: "0193f8a2-7c11-7000-8000-4a91c0ffee99".to_string(),
+            engine_kind: ErasureEngineKind::WideColumn as i32,
+            tenant: Some(sample_tenant()),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(erase_resp.deleted_count, 3);
+    assert!(erase_resp.compacted);
+    assert!(erase_resp.cache_invalidated);
+    assert!(erase_resp.errors.is_empty());
+
+    let shred_resp = erasure_client
+        .crypto_shred_tenant(CryptoShredTenantRequest {
+            api_version: API_VERSION_V1.to_string(),
+            tenant_uuid: "0193f8a2-7c11-7000-8000-4a91c0ffee01".to_string(),
+            engine_kind: ErasureEngineKind::WideColumn as i32,
+            tenant: Some(sample_tenant()),
+        })
+        .await?
+        .into_inner();
+    assert!(shred_resp.key_destroyed);
+    assert!(shred_resp.compacted);
+    assert!(shred_resp.cache_invalidated);
 
     Ok(())
 }

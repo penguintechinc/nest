@@ -1,0 +1,24 @@
+# Beta environment overrides for dal2beta cluster.
+image:
+  repository: ghcr.io/penguintechinc/nest/nest-db-proxy
+  tag: "beta-latest"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+
+memlock:
+  rlimitBytes: "67108864"
+  requireMlock: "true"
+
+env:
+  RUST_LOG: info
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=beta"
