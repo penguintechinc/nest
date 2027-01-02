@@ -1,0 +1,92 @@
+# nest-svc-query — Rust kube-rs analytics controller (Trino, DuckDB, Iceberg,
+# ClickHouse, Search). Exposes ONLY internal gRPC (:50051) and metrics/health
+# (:9090); zero client REST/wire ports.
+
+image:
+  repository: ghcr.io/penguintechinc/nest/svc-query
+  tag: "latest"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+service:
+  type: ClusterIP
+  port: 9090
+  targetPort: 9090
+  grpcPort: 50051
+  grpcTargetPort: 50051
+
+probes:
+  liveness:
+    path: /healthz
+    port: 9090
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    port: 9090
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+env:
+  RUST_LOG: warn
+  OTEL_SERVICE_NAME: svc-query
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://nest-otel-collector-opentelemetry-collector.nest.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
+  POSTHOG_HOST: "https://us.i.posthog.com"
+  NEST_DB_PROXY_S3_ENDPOINT: "https://nest-db-proxy.nest.svc.cluster.local:9000"
+  NEST_TLS_TRUSTSTORE_PATH: "/etc/nest-tls/ca.p12"
+  NEST_RUST_OWNED_TYPES: "warehouse/trino,warehouse/duckdb,lakehouse/iceberg,clickhouse,search"
+
+secretEnv:
+  posthogApiKey:
+    secretName: nest-svc-query-secrets
+    secretKey: posthog-api-key
+
+serviceAccount:
+  create: true
+  name: ""
+
+networkPolicy:
+  enabled: true
+  kubeSystemNamespace: kube-system
+  monitoringNamespace: monitoring
+
+tracingPolicy:
+  enabled: true
+  binaryPath: /svc-query
+
+namespace:
+  manage: false
+  name: nest
+  podSecurityLabels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,12 @@
+apiVersion: v2
+name: nest-widecolumn
+description: Zero-disk SlateDB wide-column LSM worker over nest-objects with K8s Lease shard ring and Tonic WideColumnService
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/penguintechinc/nest
+sources:
+  - https://github.com/penguintechinc/nest
+maintainers:
+  - name: PenguinTech
+    email: devops@penguintech.io

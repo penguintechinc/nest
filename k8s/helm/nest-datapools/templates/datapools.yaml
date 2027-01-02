@@ -1,0 +1,27 @@
+{{- range $name, $pool := .Values.pools }}
+{{- if $pool.enabled }}
+---
+apiVersion: nest.penguintech.io/v1
+kind: DataPool
+metadata:
+  name: nest-{{ $name }}
+  namespace: {{ $.Values.namespace.name }}
+  labels:
+    {{- include "nest-datapools.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+    nest.penguintech.io/engine-type: {{ $pool.engineType | quote }}
+    nest.penguintech.io/tier: {{ $pool.tier | quote }}
+spec:
+  engineType: {{ $pool.engineType | quote }}
+  tier: {{ $pool.tier | quote }}
+  replicas: {{ $pool.replicas }}
+  diskSizeGi: {{ $pool.diskSizeGi }}
+  storageClass: {{ $pool.storageClass | quote }}
+  namespace: {{ $.Values.namespace.name | quote }}
+  maxTenants: {{ $pool.maxTenants }}
+  maxSliceStorageGi: {{ $pool.maxSliceStorageGi }}
+  {{- if $pool.imageDigest }}
+  imageDigest: {{ $pool.imageDigest | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

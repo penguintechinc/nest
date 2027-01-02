@@ -1,0 +1,12 @@
+[package]
+name = "nest-datapool-types"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Shared DataPool CRD types, integer enum mappings, and consumption-mode resolution."
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

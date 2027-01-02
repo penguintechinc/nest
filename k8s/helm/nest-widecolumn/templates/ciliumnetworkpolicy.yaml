@@ -1,0 +1,76 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default-deny CiliumNetworkPolicy for nest-widecolumn: allows only scoped
+# ingress (kubelet probes, monitoring scrape, nest-db-proxy & peer shard gRPC)
+# and scoped egress (kube-apiserver Leases, DNS, OTLP collector, nest-db-proxy
+# S3 :9000, and peer shard forwarding :50051).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "nest-widecolumn.fullname" . }}
+  labels:
+    {{- include "nest-widecolumn.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "nest-widecolumn.selectorLabels" . | nindent 6 }}
+  ingress:
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.targetPort }}"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.monitoringNamespace }}
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.targetPort }}"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nest-db-proxy
+        - matchLabels:
+            {{- include "nest-widecolumn.selectorLabels" . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.grpcTargetPort }}"
+              protocol: TCP
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": {{ .Values.networkPolicy.kubeSystemNamespace }}
+            "k8s:k8s-app": kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nest-db-proxy
+      toPorts:
+        - ports:
+            - port: "9000"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            {{- include "nest-widecolumn.selectorLabels" . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "{{ .Values.service.grpcTargetPort }}"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nest-otel-collector
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+            - port: "4318"
+              protocol: TCP
+{{- end }}

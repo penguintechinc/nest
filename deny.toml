@@ -14,7 +14,17 @@ no-default-features = false
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [advisories]
-ignore = []
+ignore = [
+    # Informational-only unmaintained notice (0 CVEs) for `chrono` (2026-09-14).
+    # Transitive dep of `duckdb` / `arrow-array` with no upstream replacement yet;
+    # non-blocking per general.md Supply Chain Security. Remove once arrow-rs migrates.
+    { id = "RUSTSEC-2026-0543", reason = "Informational unmaintained notice (0 CVEs) in transitive arrow-array -> chrono; remove once arrow-rs migrates to jiff/time" },
+    # Informational-only unmaintained notice (0 CVEs) for `unsafe-libyaml` (2024-03-25).
+    # Unconditionally pulled by slatedb 0.3..=0.19 -> figment[yaml] -> serde_yaml.
+    # nest-widecolumn builds Settings programmatically (YAML loader unused); direct
+    # workspace usage of serde_yaml/serde_yaml_ng is explicitly banned under [bans].
+    { id = "RUSTSEC-2024-0449", reason = "Informational unmaintained notice (0 CVEs) in transitive slatedb -> figment[yaml] -> serde_yaml -> unsafe-libyaml (unused programmatic Settings); direct usage banned in [bans]" },
+]
 
 [licenses]
 allow = [
@@ -51,6 +61,10 @@ ignore = true
 multiple-versions = "warn"
 wildcards = "deny"
 highlight = "all"
+deny = [
+    { crate = "serde_yaml", wrappers = ["figment"], reason = "Use serde-saphyr for YAML; only transitive slatedb -> figment[yaml] is permitted (programmatic Settings, YAML loader unused)" },
+    { crate = "serde_yaml_ng", reason = "Use serde-saphyr for YAML instead of unsafe-libyaml forks" },
+]
 
 [sources]
 unknown-registry = "deny"

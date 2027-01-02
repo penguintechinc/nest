@@ -1,0 +1,99 @@
+# nest-widecolumn — Stateless SlateDB wide-column shard worker over nest-objects.
+# Exposes internal Tonic gRPC (:50051) and health/metrics (:9090); zero PVs
+# (ephemeral emptyDir L2 NVMe SST cache at /var/cache/nest-widecolumn).
+
+image:
+  repository: ghcr.io/penguintechinc/nest/nest-widecolumn
+  tag: "0.1.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+
+cache:
+  l1RamBytes: "268435456"
+  l2NvmeDir: "/var/cache/nest-widecolumn"
+  l2NvmeSizeLimit: "4Gi"
+
+service:
+  type: ClusterIP
+  port: 9090
+  targetPort: 9090
+  grpcPort: 50051
+  grpcTargetPort: 50051
+
+probes:
+  liveness:
+    path: /healthz
+    port: 9090
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    port: 9090
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+env:
+  RUST_LOG: info
+  OTEL_SERVICE_NAME: nest-widecolumn
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://nest-otel-collector-opentelemetry-collector.nest.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=prod"
+  NEST_OBJECTS_S3_ENDPOINT: "https://nest-db-proxy.nest.svc.cluster.local:9000"
+  NEST_WIDECOLUMN_BUCKET: "nest-widecolumn"
+  NEST_WIDECOLUMN_VIRTUAL_SHARDS: "64"
+  NEST_WIDECOLUMN_LEASE_DURATION_SECS: "10"
+  NEST_WIDECOLUMN_RENEW_DEADLINE_SECS: "6"
+  NEST_WIDECOLUMN_AWAIT_DURABLE: "true"
+
+secretEnv:
+  posthogApiKey:
+    secretName: nest-widecolumn-secrets
+    secretKey: posthog-api-key
+
+serviceAccount:
+  create: true
+  name: ""
+
+networkPolicy:
+  enabled: true
+  kubeSystemNamespace: kube-system
+  monitoringNamespace: monitoring
+
+tracingPolicy:
+  enabled: true
+  binaryPath: /app/nest-widecolumn
+
+namespace:
+  name: nest
+  podSecurityLabels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

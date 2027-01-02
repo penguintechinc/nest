@@ -1,0 +1,263 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+import "nest/dataplane/v1/common.proto";
+
+// Zero-disk wide-column / DynamoDB-compatible service backed by crates/nest-widecolumn (SlateDB).
+service WideColumnService {
+  // Fetch a single item by primary key.
+  rpc GetItem(GetItemRequest) returns (GetItemResponse);
+  // Create or replace an item, optionally guarded by a ConditionExpression.
+  rpc PutItem(PutItemRequest) returns (PutItemResponse);
+  // Update attributes on an item with UpdateExpression and optional ConditionExpression.
+  rpc UpdateItem(UpdateItemRequest) returns (UpdateItemResponse);
+  // Delete an item by primary key, optionally guarded by a ConditionExpression.
+  rpc DeleteItem(DeleteItemRequest) returns (DeleteItemResponse);
+  // Range-query items within a partition key or secondary index as a server stream.
+  rpc Query(QueryItemsRequest) returns (stream WideColumnItemPage);
+  // Scan table or secondary index items as a server stream.
+  rpc Scan(ScanItemsRequest) returns (stream WideColumnItemPage);
+  // Batch read items across one or more tenant tables.
+  rpc BatchGetItem(BatchGetItemRequest) returns (BatchGetItemResponse);
+  // Batch put/delete items across one or more tenant tables.
+  rpc BatchWriteItem(BatchWriteItemRequest) returns (BatchWriteItemResponse);
+  // Atomic all-or-nothing OCC transaction across up to 100 write/condition operations.
+  rpc TransactWriteItems(TransactWriteItemsRequest) returns (TransactWriteItemsResponse);
+}
+
+message AttributeValue {
+  oneof kind {
+    string s = 1;
+    string n = 2;
+    bytes b = 3;
+    bool bool_val = 4;
+    bool null_val = 5;
+    AttributeMap m = 6;
+    AttributeList l = 7;
+    StringSet ss = 8;
+    NumberSet ns = 9;
+    BinarySet bs = 10;
+  }
+}
+
+message StringSet {
+  repeated string values = 1;
+}
+
+message NumberSet {
+  repeated string values = 1;
+}
+
+message BinarySet {
+  repeated bytes values = 1;
+}
+
+message AttributeMap {
+  map<string, AttributeValue> entries = 1;
+}
+
+message AttributeList {
+  repeated AttributeValue items = 1;
+}
+
+message GetItemRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string table_uuid = 3;
+  map<string, AttributeValue> key = 4;
+  bool consistent_read = 5;
+  string projection_expression = 6;
+  map<string, string> expression_attribute_names = 7;
+}
+
+message GetItemResponse {
+  string api_version = 1;
+  bool found = 2;
+  map<string, AttributeValue> item = 3;
+}
+
+message PutItemRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string table_uuid = 3;
+  map<string, AttributeValue> item = 4;
+  string condition_expression = 5;
+  map<string, string> expression_attribute_names = 6;
+  map<string, AttributeValue> expression_attribute_values = 7;
+}
+
+message PutItemResponse {
+  string api_version = 1;
+  map<string, AttributeValue> old_attributes = 2;
+}
+
+message UpdateItemRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string table_uuid = 3;
+  map<string, AttributeValue> key = 4;
+  string update_expression = 5;
+  string condition_expression = 6;
+  map<string, string> expression_attribute_names = 7;
+  map<string, AttributeValue> expression_attribute_values = 8;
+}
+
+message UpdateItemResponse {
+  string api_version = 1;
+  map<string, AttributeValue> attributes = 2;
+}
+
+message DeleteItemRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string table_uuid = 3;
+  map<string, AttributeValue> key = 4;
+  string condition_expression = 5;
+  map<string, string> expression_attribute_names = 6;
+  map<string, AttributeValue> expression_attribute_values = 7;
+}
+
+message DeleteItemResponse {
+  string api_version = 1;
+  map<string, AttributeValue> old_attributes = 2;
+}
+
+message QueryItemsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string table_uuid = 3;
+  string index_name = 4;
+  string key_condition_expression = 5;
+  string filter_expression = 6;
+  string projection_expression = 7;
+  map<string, string> expression_attribute_names = 8;
+  map<string, AttributeValue> expression_attribute_values = 9;
+  bool scan_index_forward = 10;
+  bool consistent_read = 11;
+  uint32 limit = 12;
+  bytes exclusive_start_key = 13;
+}
+
+message ScanItemsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string table_uuid = 3;
+  string index_name = 4;
+  string filter_expression = 5;
+  string projection_expression = 6;
+  map<string, string> expression_attribute_names = 7;
+  map<string, AttributeValue> expression_attribute_values = 8;
+  bool consistent_read = 9;
+  uint32 limit = 10;
+  bytes exclusive_start_key = 11;
+}
+
+message WideColumnItemPage {
+  string api_version = 1;
+  repeated AttributeMap items = 2;
+  bytes last_evaluated_key = 3;
+}
+
+message KeysAndAttributes {
+  string table_uuid = 1;
+  repeated AttributeMap keys = 2;
+  bool consistent_read = 3;
+  string projection_expression = 4;
+  map<string, string> expression_attribute_names = 5;
+}
+
+message BatchGetItemRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  repeated KeysAndAttributes request_items = 3;
+}
+
+message BatchGetTableResult {
+  string table_uuid = 1;
+  repeated AttributeMap items = 2;
+  repeated AttributeMap unprocessed_keys = 3;
+}
+
+message BatchGetItemResponse {
+  string api_version = 1;
+  repeated BatchGetTableResult responses = 2;
+}
+
+message WriteRequest {
+  oneof op {
+    AttributeMap put_item = 1;
+    AttributeMap delete_key = 2;
+  }
+}
+
+message TableWriteBatch {
+  string table_uuid = 1;
+  repeated WriteRequest writes = 2;
+}
+
+message BatchWriteItemRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  repeated TableWriteBatch request_items = 3;
+}
+
+message BatchWriteItemResponse {
+  string api_version = 1;
+  repeated TableWriteBatch unprocessed_items = 2;
+}
+
+message TransactConditionCheck {
+  string table_uuid = 1;
+  map<string, AttributeValue> key = 2;
+  string condition_expression = 3;
+  map<string, string> expression_attribute_names = 4;
+  map<string, AttributeValue> expression_attribute_values = 5;
+}
+
+message TransactPut {
+  string table_uuid = 1;
+  map<string, AttributeValue> item = 2;
+  string condition_expression = 3;
+  map<string, string> expression_attribute_names = 4;
+  map<string, AttributeValue> expression_attribute_values = 5;
+}
+
+message TransactUpdate {
+  string table_uuid = 1;
+  map<string, AttributeValue> key = 2;
+  string update_expression = 3;
+  string condition_expression = 4;
+  map<string, string> expression_attribute_names = 5;
+  map<string, AttributeValue> expression_attribute_values = 6;
+}
+
+message TransactDelete {
+  string table_uuid = 1;
+  map<string, AttributeValue> key = 2;
+  string condition_expression = 3;
+  map<string, string> expression_attribute_names = 4;
+  map<string, AttributeValue> expression_attribute_values = 5;
+}
+
+message TransactWriteOp {
+  oneof op {
+    TransactConditionCheck condition_check = 1;
+    TransactPut put = 2;
+    TransactUpdate update = 3;
+    TransactDelete delete = 4;
+  }
+}
+
+message TransactWriteItemsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string client_request_token = 3;
+  // Maximum 100 operations per atomic OCC transaction.
+  repeated TransactWriteOp items = 4;
+}
+
+message TransactWriteItemsResponse {
+  string api_version = 1;
+  bool committed = 2;
+}

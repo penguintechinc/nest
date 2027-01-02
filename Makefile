@@ -1,7 +1,7 @@
 # Project Template Makefile
 # This Makefile provides common development tasks for multi-language projects
 
-.PHONY: sync-nest-crds check-nest-crds help setup dev test build clean lint format docker deploy test-k8s
+.PHONY: sync-nest-crds check-nest-crds check-cleanroom help setup dev test build clean lint format docker deploy test-k8s
 
 # Default target
 .DEFAULT_GOAL := help
@@ -426,6 +426,9 @@ sync-nest-crds: ## K8s - Copy Nest CRDs from kustomize base into the nest Helm c
 
 check-nest-crds: ## K8s - Fail if the nest Helm chart crds/ drifted from kustomize base
 	@scripts/sync-nest-crds.sh check
+
+check-cleanroom: ## Security - Fail if any tracked file contains a denylisted third-party vendor token
+	@./scripts/check-cleanroom-denylist.sh
 
 bootstrap-dal2alpha: ## K8s - dal2alpha out-of-band bootstrap (needs KUBE_CONTEXT=dal2alpha; dry-run unless ARGS=--apply)
 	@scripts/bootstrap-dal2alpha.sh $(ARGS)

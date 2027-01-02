@@ -1,0 +1,20 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $name, $pool := .Values.pools }}
+{{- if $pool.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: nest-{{ $name }}
+  namespace: {{ $.Values.namespace.name }}
+  labels:
+    {{- include "nest-datapools.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  minAvailable: {{ $.Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      nest.penguintech.io/datapool: nest-{{ $name }}
+{{- end }}
+{{- end }}
+{{- end }}

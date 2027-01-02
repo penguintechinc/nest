@@ -11,6 +11,14 @@ objectStore:
     erasureCoded:
       dataChunks: 4
       codingChunks: 2
+  archivePool:
+    enabled: true
+    name: nest-archive-ec83
+    deviceClass: hdd-archive
+    failureDomain: host
+    erasureCoded:
+      dataChunks: 8
+      codingChunks: 3
   preservePoolsOnDelete: true
   gateway:
     sslCertificateRef: nest-rgw-tls

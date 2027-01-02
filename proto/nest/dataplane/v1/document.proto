@@ -1,0 +1,107 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+import "nest/dataplane/v1/common.proto";
+
+// Document database service backed by FerretDB v2 + pg_documentdb on CNPG PG17.
+service DocumentService {
+  // Insert one or more raw BSON or JSON documents into a collection.
+  rpc InsertDocuments(InsertDocumentsRequest) returns (InsertDocumentsResponse);
+  // Query documents and stream matching raw BSON or JSON payloads.
+  rpc FindDocuments(FindDocumentsRequest) returns (stream DocumentChunk);
+  // Update documents matching a filter.
+  rpc UpdateDocuments(UpdateDocumentsRequest) returns (UpdateDocumentsResponse);
+  // Delete documents matching a filter.
+  rpc DeleteDocuments(DeleteDocumentsRequest) returns (DeleteDocumentsResponse);
+  // Execute an aggregation pipeline and stream resulting documents.
+  rpc Aggregate(AggregateDocumentsRequest) returns (stream DocumentChunk);
+}
+
+enum DocumentEncoding {
+  DOCUMENT_ENCODING_UNSPECIFIED = 0;
+  DOCUMENT_ENCODING_BSON = 1;
+  DOCUMENT_ENCODING_JSON = 2;
+}
+
+message InsertDocumentsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string database = 4;
+  string collection = 5;
+  DocumentEncoding encoding = 6;
+  repeated bytes documents = 7;
+  bool ordered = 8;
+}
+
+message InsertDocumentsResponse {
+  string api_version = 1;
+  uint64 inserted_count = 2;
+}
+
+message FindDocumentsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string database = 4;
+  string collection = 5;
+  DocumentEncoding encoding = 6;
+  bytes filter = 7;
+  bytes projection = 8;
+  bytes sort = 9;
+  uint64 skip = 10;
+  uint64 limit = 11;
+}
+
+message DocumentChunk {
+  string api_version = 1;
+  DocumentEncoding encoding = 2;
+  repeated bytes documents = 3;
+}
+
+message UpdateDocumentsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string database = 4;
+  string collection = 5;
+  DocumentEncoding encoding = 6;
+  bytes filter = 7;
+  bytes update = 8;
+  bool upsert = 9;
+  bool multi = 10;
+}
+
+message UpdateDocumentsResponse {
+  string api_version = 1;
+  uint64 matched_count = 2;
+  uint64 modified_count = 3;
+  uint64 upserted_count = 4;
+}
+
+message DeleteDocumentsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string database = 4;
+  string collection = 5;
+  DocumentEncoding encoding = 6;
+  bytes filter = 7;
+  bool multi = 8;
+}
+
+message DeleteDocumentsResponse {
+  string api_version = 1;
+  uint64 deleted_count = 2;
+}
+
+message AggregateDocumentsRequest {
+  string api_version = 1;  // required: "v1"
+  TenantContext tenant = 2;
+  string resource_uuid = 3;
+  string database = 4;
+  string collection = 5;
+  DocumentEncoding encoding = 6;
+  repeated bytes pipeline_stages = 7;
+}

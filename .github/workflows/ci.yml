@@ -80,7 +80,10 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'crates/**'
+              - 'proto/**'
               - 'services/svc-streaming/**'
+              - 'services/svc-storage/**'
+              - 'services/svc-query/**'
               - 'rust-toolchain.toml'
               - 'deny.toml'
 
@@ -100,6 +103,11 @@ jobs:
         # Do not leave the token in .git/config; nothing here pushes, and an
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
+
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
 
     - name: Set up Go ${{ matrix.go-version }}
       uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c  # v6
@@ -192,6 +200,11 @@ jobs:
         # Do not leave the token in .git/config; nothing here pushes, and an
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
+
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
 
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6
@@ -304,6 +317,11 @@ jobs:
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
 
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
+
     - name: Set up Node.js ${{ matrix.node-version }}
       uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6
       with:
@@ -372,6 +390,11 @@ jobs:
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
 
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
+
     - name: Set up Go
       uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c  # v6
       with:
@@ -438,6 +461,11 @@ jobs:
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
 
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
+
     - name: Set up Node.js
       uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6
       with:
@@ -485,6 +513,11 @@ jobs:
         # Do not leave the token in .git/config; nothing here pushes, and an
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
+
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
 
     - name: Set up Go for gosec
       uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c  # v6
@@ -628,6 +661,11 @@ jobs:
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
 
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
+
     - name: Check license dependencies
       run: |
         # Check that license client is properly integrated
@@ -664,6 +702,9 @@ jobs:
         toolchain: 1.98.0
         components: clippy, rustfmt, llvm-tools-preview
 
+    - name: Install protoc
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+
     - name: Install cargo-deny and cargo-llvm-cov
       run: cargo install --locked cargo-deny@0.20.2 cargo-llvm-cov@0.9.1
 
@@ -697,6 +738,11 @@ jobs:
         # Do not leave the token in .git/config; nothing here pushes, and an
         # artifact upload of the workspace would otherwise carry the credential.
         persist-credentials: false
+
+    # GATING: clean-room denylist — fails if any tracked non-binary file contains
+    # the prohibited third-party AGPL S3 vendor identifier.
+    - name: Run clean-room denylist gate (check-cleanroom)
+      run: ./scripts/check-cleanroom-denylist.sh
 
     - name: Download all artifacts
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8

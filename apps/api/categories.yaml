@@ -9,7 +9,9 @@ database:
   - keyvalue
   - timeseries
   - vector
-  - rockfs
+  - rockfs # deprecated alias for ferretdb; kept for v1 CRD compatibility
+  - ferretdb
+  - widecolumn
 object:
   - object
   - s3
@@ -34,9 +36,11 @@ volume:
 streaming:
   - kafka
   - valkey-stream
+  - queue
 search:
   - search
 analytics:
   - clickhouse
   - warehouse/trino
   - lakehouse/iceberg
+  - warehouse/duckdb

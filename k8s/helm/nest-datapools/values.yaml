@@ -1,0 +1,69 @@
+namespace:
+  name: nest-pools
+  create: true
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+pools:
+  postgres-free-01:
+    enabled: true
+    engineType: postgres
+    tier: free
+    replicas: 3
+    diskSizeGi: 250
+    storageClass: nest-block
+    maxTenants: 500
+    maxSliceStorageGi: 10
+    imageDigest: "ghcr.io/penguintechinc/nest/cnpg-postgres17-ext:17.2@sha256:61d2b391e3e324d05edc6c65c555989a7c544ddb72ef271b3abd4a35b57942b1"
+  postgres-pro-01:
+    enabled: true
+    engineType: postgres
+    tier: professional
+    replicas: 3
+    diskSizeGi: 1000
+    storageClass: nest-block
+    maxTenants: 250
+    maxSliceStorageGi: 50
+    imageDigest: "ghcr.io/penguintechinc/nest/cnpg-postgres17-ext:17.2@sha256:61d2b391e3e324d05edc6c65c555989a7c544ddb72ef271b3abd4a35b57942b1"
+  valkey-free-01:
+    enabled: true
+    engineType: valkey
+    tier: free
+    replicas: 3
+    diskSizeGi: 100
+    storageClass: nest-block
+    maxTenants: 500
+    maxSliceStorageGi: 5
+    imageDigest: ""
+  widecolumn-free-01:
+    enabled: true
+    engineType: widecolumn
+    tier: free
+    replicas: 3
+    diskSizeGi: 100
+    storageClass: nest-block
+    maxTenants: 500
+    maxSliceStorageGi: 25
+    imageDigest: ""
+  iceberg-free-01:
+    enabled: true
+    engineType: iceberg
+    tier: free
+    replicas: 3
+    diskSizeGi: 200
+    storageClass: nest-block
+    maxTenants: 500
+    maxSliceStorageGi: 25
+    imageDigest: "ghcr.io/penguintechinc/nest/cnpg-postgres17-ext:17.2@sha256:61d2b391e3e324d05edc6c65c555989a7c544ddb72ef271b3abd4a35b57942b1"
+  search-free-01:
+    enabled: true
+    engineType: search
+    tier: free
+    replicas: 3
+    diskSizeGi: 200
+    storageClass: nest-block
+    maxTenants: 250
+    maxSliceStorageGi: 20
+    imageDigest: ""

@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package nest.dataplane.v1;
+
+// Tenant and caller identity context propagated on every data-plane request.
+message TenantContext {
+  // Canonical tenant UUID (public_id, never raw display name or numeric PK).
+  string tenant_uuid = 1;
+  // Optional team/OU UUID within the tenant.
+  string team_uuid = 2;
+  // Authenticated caller principal UUID.
+  string principal_uuid = 3;
+}
+
+// Cursor-based pagination request parameters.
+message PaginationRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+// Cursor-based pagination response metadata.
+message PaginationResponse {
+  string next_page_token = 1;
+  bool is_truncated = 2;
+}
+
+// Structured machine-readable error detail attached to batch/async results.
+message ErrorDetail {
+  string code = 1;
+  string message = 2;
+  string field = 3;
+}
+
+// Inclusive-start, optional-inclusive-end byte range for partial object reads.
+message ByteRange {
+  uint64 start = 1;
+  optional uint64 end = 2;
+}
+
+// Object storage tier selector.
+enum StorageClass {
+  STORAGE_CLASS_UNSPECIFIED = 0;
+  STORAGE_CLASS_STANDARD = 1;
+  STORAGE_CLASS_ARCHIVE = 2;
+}
+
+// WORM object lock retention mode.
+enum ObjectLockMode {
+  OBJECT_LOCK_MODE_UNSPECIFIED = 0;
+  OBJECT_LOCK_MODE_GOVERNANCE = 1;
+  OBJECT_LOCK_MODE_COMPLIANCE = 2;
+}
